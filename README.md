@@ -1,6 +1,6 @@
 # ssh-marshal
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![M8ven Verified](https://m8ven.ai/badge/mcp/qiyue-y-ssh-mcp-sm9s32?variant=verified&v=a28397427bd4a3109257285aa14910a2)](https://m8ven.ai/mcp/qiyue-y-ssh-mcp-sm9s32?s=readme)
 
 > 让 AI 通过 SSH 管理远程主机：常驻连接、全文日志、可回滚的 MCP 服务。
 
