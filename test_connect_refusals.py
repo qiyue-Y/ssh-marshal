@@ -1544,5 +1544,47 @@ class HostCapabilities(unittest.TestCase):
         self.assertTrue(entry.xfer)
 
 
+class ToolCoverage(unittest.TestCase):
+    """hosts_gui / xfer_stat / job_list 的直接用例：此前只有冒烟清单覆盖到名字。"""
+
+    CRED = {"address": REAL_IP, "username": "testuser", "auth": "password", "password": "login-secret",
+            "hostKey": WRONG_FP}
+
+    def test_hosts_gui_status_does_not_launch(self):
+        write_hosts({"100": dict(self.CRED)})
+        with mock.patch.object(M.H, "web_ui_running", return_value={"running": False}) as running, \
+             mock.patch.object(M.H, "launch_web_ui") as launch:
+            res = M._tool_hosts_gui("status")
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["running"])
+        running.assert_called_once()
+        launch.assert_not_called()
+
+    def test_hosts_gui_rejects_unknown_action(self):
+        self.assertFalse(M._tool_hosts_gui("bogus")["ok"])
+
+    def test_xfer_stat_returns_metadata(self):
+        write_hosts({"100": dict(self.CRED)})
+        with mock.patch.object(M, "_sftp_of", return_value=SftpStub({"/tmp/a.txt": b"12345"})):
+            res = M._tool_xfer_stat("100", "/tmp/a.txt")
+        self.assertTrue(res["exists"])
+        self.assertEqual((res["size"], res["mode"]), (5, oct(0o100644)))
+
+    def test_xfer_stat_missing_path(self):
+        write_hosts({"100": dict(self.CRED)})
+        with mock.patch.object(M, "_sftp_of", return_value=SftpStub()):
+            res = M._tool_xfer_stat("100", "/tmp/nope")
+        self.assertFalse(res["exists"])
+
+    def test_job_list_parses_rows(self):
+        write_hosts({"100": dict(self.CRED)})
+        fake = M.RunResult(exit_code=0, stdout="job-1a2b3c4d-abcd|exited|0|1791973983\n",
+                           stderr="", truncated=False, timed_out=None)
+        with mock.patch.object(M, "run_command", return_value=fake):
+            res = M._tool_job_list("100")
+        self.assertEqual(res["count"], 1)
+        self.assertEqual((res["jobs"][0]["job_id"], res["jobs"][0]["state"]), ("job-1a2b3c4d-abcd", "exited"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

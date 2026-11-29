@@ -2093,14 +2093,6 @@ def build_server():
     server_class = _import_highlevel_server()
     from mcp.types import ToolAnnotations
 
-    def _hints(read_only: bool, destructive: bool, idempotent: bool, open_world: bool) -> ToolAnnotations:
-        return ToolAnnotations(
-            read_only_hint=read_only,
-            destructive_hint=destructive,
-            idempotent_hint=idempotent,
-            open_world_hint=open_world,
-        )
-
     server = server_class(
         "ssh-marshal",
         instructions=(
@@ -2111,7 +2103,11 @@ def build_server():
         ),
     )
 
-    @server.tool(name="list_hosts", description="列出凭据文件里的主机、指纹固定状态、是否受 killlist 保护及其原因。brief=true 只回短字段（不带每台的 limits 与全量 killlist），省上下文。不含任何密码。", annotations=_hints(True, False, True, False))
+    @server.tool(
+        name="list_hosts",
+        description="列出凭据文件里的主机、指纹固定状态、是否受 killlist 保护及其原因。brief=true 只回短字段（不带每台的 limits 与全量 killlist），省上下文。不含任何密码。",
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+    )
     @_audited("list_hosts")
     async def _list_hosts(brief: bool = False) -> dict:
         return _tool_list_hosts(brief)
@@ -2126,7 +2122,7 @@ def build_server():
             "用户明确说配置完成后，再调 action=status 比对 file.sha256 与 hosts，或用 list_hosts 确认新主机，再继续下一步。"
             "action=status：只查服务是否在运行、文件是否变过，不拉起服务。返回不含任何密码。"
         ),
-        annotations=_hints(False, False, True, False),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
     )
     @_audited("hosts_gui")
     async def _hosts_gui(action: str = "open") -> dict:
@@ -2149,7 +2145,7 @@ def build_server():
             "login_shell=true 用 bash -lc 跑（读 profile，拿到登录会话的环境变量与 PATH）；"
             "凭据里配了 shell_init 的机器会先 source 那段片段再跑命令。"
         ),
-        annotations=_hints(False, True, False, True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True),
     )
     @_audited("exec")
     async def _exec(
@@ -2178,7 +2174,7 @@ def build_server():
             "把它与已有 pinned 一并报给用户核对，确认无误后再带 trust=true 调一次落盘。"
             "探测只做到密钥交换，不发送用户名与密码。凭据文件里已钉的 hostKey 由人自己改，这里覆盖不了。"
         ),
-        annotations=_hints(False, False, True, True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("pin_hostkey")
     async def _pin_hostkey(host: str, trust: bool = False) -> dict:
@@ -2198,7 +2194,7 @@ def build_server():
             "每个目标文件都过敏感路径清单；不做 rsync --delete，远端多余文件不动。v1 与 elevate 互斥。"
             "上限取 policy.json 的 defaults.max_transfer_bytes 与 xfer_max_files。"
         ),
-        annotations=_hints(False, True, True, True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("put_file")
     async def _put_file(
@@ -2228,7 +2224,7 @@ def build_server():
             "recursive=true 把远端目录整棵拉回：逐文件续传 + md5，空目录也建，符号链接与 FIFO 等特殊文件跳过；"
             "同样受 max_transfer_bytes 与 xfer_max_files 限制，不做删除式同步。v1 与 elevate 互斥。"
         ),
-        annotations=_hints(False, True, True, True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("get_file")
     async def _get_file(
@@ -2249,7 +2245,7 @@ def build_server():
     @server.tool(
         name="xfer_stat",
         description="取远端文件的 size/mode/uid/mtime，用于传前判断该不该传（比 exec ls -l 少一次文本解析）。不建立传输。",
-        annotations=_hints(True, False, True, True),
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("xfer_stat")
     async def _xfer_stat(host: str, remote: str) -> dict:
@@ -2257,14 +2253,22 @@ def build_server():
 
         return await anyio.to_thread.run_sync(lambda: _tool_xfer_stat(host, remote))
 
-    @server.tool(name="session_reset", description="丢弃某主机的 SSH 连接与 cwd 状态并重新握手。若有命令在途则返回 busy（reset=false），不强杀在途命令。", annotations=_hints(False, False, True, True))
+    @server.tool(
+        name="session_reset",
+        description="丢弃某主机的 SSH 连接与 cwd 状态并重新握手。若有命令在途则返回 busy（reset=false），不强杀在途命令。",
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=True),
+    )
     @_audited("session_reset")
     async def _session_reset(host: str) -> dict:
         import anyio
 
         return await anyio.to_thread.run_sync(lambda: _tool_session_reset(host))
 
-    @server.tool(name="audit_tail", description="读回最近的审计记录（含被拒命令），用于自查拒绝原因。only_risky=true 只回被拦、强制越过、失败、异常和敏感写备份。", annotations=_hints(True, False, True, False))
+    @server.tool(
+        name="audit_tail",
+        description="读回最近的审计记录（含被拒命令），用于自查拒绝原因。only_risky=true 只回被拦、强制越过、失败、异常和敏感写备份。",
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+    )
     @_audited("audit_tail")
     async def _audit_tail(host: str | None = None, limit: int = 50, only_risky: bool = False) -> dict:
         return _tool_audit_tail(host, limit, only_risky)
@@ -2276,7 +2280,7 @@ def build_server():
             "mode：head/tail 按行边界取，grep 返回带行号的命中（pattern 是子串匹配，不是正则），lines 取 [start,end] 行。"
             "典型用法：grep 'error' 拿到行号，再用 lines(start=行号-20, end=行号+40) 看上下文。"
         ),
-        annotations=_hints(True, False, True, False),
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
     )
     @_audited("read_output")
     async def _read_output(
@@ -2297,7 +2301,7 @@ def build_server():
             "不给 offset 就回最后 max_bytes 字节；给了 offset 就从该字节读，返回值里的 offset_next 供下次只取新增部分。"
             "state：running/exited/killed/lost/missing。输出在远端 out 文件里，不占本机 output/ 配额。"
         ),
-        annotations=_hints(True, False, True, True),
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("job_status")
     async def _job_status(host: str, job_id: str, offset: int | None = None, max_bytes: int = 65536) -> dict:
@@ -2311,7 +2315,7 @@ def build_server():
             "停掉一个远端后台任务：先对整个进程组 SIGTERM，5 秒不退再 SIGKILL，外加子进程树兜底。"
             "杀前核对进程命令行里确实是这个 job id（防 PID 复用误杀）；已结束的任务只会返回 not_running。"
         ),
-        annotations=_hints(False, True, True, True),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("job_kill")
     async def _job_kill(host: str, job_id: str) -> dict:
@@ -2325,7 +2329,7 @@ def build_server():
             "列远端最近的后台任务及状态（running/exited/killed/lost），用于找孤儿任务与清理。"
             "保留期与并发上限取 policy.json 的 defaults.job_retention_days / job_max_concurrent。"
         ),
-        annotations=_hints(True, False, True, True),
+        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True),
     )
     @_audited("job_list")
     async def _job_list(host: str, limit: int = 20) -> dict:
