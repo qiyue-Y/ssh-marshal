@@ -2,6 +2,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![M8ven Verified](https://m8ven.ai/badge/mcp/qiyue-y/ssh-mcp?variant=verified)](https://m8ven.ai/mcp/qiyue-y/ssh-mcp?s=readme)
 
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="ssh-marshal：让 AI 可靠地管理远程主机——常驻连接、全文日志、可回滚；右侧为一次 exec 调用的终端示意">
+</p>
+
 > 让 AI 通过 SSH 管理远程主机：常驻连接、全文日志、可回滚的 MCP 服务。
 
 ## 它是什么
@@ -24,12 +28,15 @@
 | 安全与回滚 | 72 条不可逆动作清单；敏感文件写前自动备份；`force_reason` 留痕 |
 | 浏览器配置 | `hosts_web.py`：增改删、停用、探测指纹、测试连接、从 known_hosts 导入；Agent 用 `hosts_gui` 工具拉起/复用 Web 服务并打开页面 |
 
+## 请求怎么流动
+
+![一次工具调用走完的链路：MCP 客户端 → ssh-marshal（连接池 / killlist 守护 / 写前备份）→ 远端主机；output/ 全文日志与 audit/ JSONL 落在本机](./assets/readme/workflow.svg)
+
 ## 快速开始
 
 ```powershell
 uv run --quiet ssh_marshal.py doctor   # 1. 自检配置、凭据、依赖与目录
 uv run hosts_web.py                # 2. 浏览器界面配置主机（或手工填 ssh_marshal_hosts.example.json）
-uv run hosts_web.py                # 3. 浏览器界面（试用，仅 127.0.0.1）
 ```
 
 ```jsonc

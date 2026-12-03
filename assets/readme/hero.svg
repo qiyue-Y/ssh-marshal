@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="smTitle smDesc">
+  <title id="smTitle">ssh-marshal</title>
+  <desc id="smDesc">让 AI 可靠地管理远程主机：右侧终端展示一次 exec 调用经过 killlist 守护、连接池复用、输出落盘与审计留痕。</desc>
+
+  <defs>
+    <linearGradient id="smBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#131313"/>
+      <stop offset="1" stop-color="#0e0e0e"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="380" rx="20" fill="url(#smBg)"/>
+  <rect x="1" y="1" width="1198" height="378" rx="19" fill="none" stroke="#2b2b2b"/>
+
+  <g id="title-block" transform="translate(64 70)">
+    <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" letter-spacing="3" fill="#6f8cff">MCP SERVER · SSH OPERATIONS</text>
+    <text x="-3" y="76" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="62" font-weight="600" letter-spacing="-1" fill="#f4f4f4">ssh-marshal</text>
+    <text x="0" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="24" fill="#f4f4f4">让 AI 可靠地管理远程主机</text>
+    <text x="0" y="156" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" fill="#a3a3a3">常驻连接 · 全文日志 · 长任务后台化 · 敏感改动可回滚</text>
+    <text x="0" y="200" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#8a8a8a">13 个工具 · 72 条不可逆动作拦截 · JSONL 全量审计 · MIT</text>
+  </g>
+
+  <g id="terminal">
+    <rect x="672" y="52" width="464" height="276" rx="14" fill="#1c1c1c" stroke="#2e2e2e"/>
+    <line x1="672" y1="92" x2="1136" y2="92" stroke="#2e2e2e"/>
+    <circle cx="696" cy="72" r="4.5" fill="#3a3a3a"/>
+    <circle cx="714" cy="72" r="4.5" fill="#3a3a3a"/>
+    <circle cx="732" cy="72" r="4.5" fill="#3a3a3a"/>
+    <text x="752" y="78" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#8a8a8a">ssh-marshal · mcp</text>
+    <circle cx="1046" cy="72" r="4" fill="#37b26c"/>
+    <text x="1058" y="77" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" fill="#37b26c">connected</text>
+
+    <text x="700" y="130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#6f8cff">▸</text>
+    <text x="722" y="130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="18" fill="#f4f4f4">exec host-a "systemctl status"</text>
+
+    <text x="722" y="164" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#8a8a8a">guard</text>
+    <text x="798" y="164" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#37b26c">✓ pass</text>
+    <text x="878" y="164" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#a3a3a3">不在 72 条清单</text>
+
+    <text x="722" y="198" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#8a8a8a">ssh</text>
+    <text x="798" y="198" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#37b26c">✓ reuse</text>
+    <text x="890" y="198" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#a3a3a3">连接池 · 13ms</text>
+
+    <text x="722" y="232" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#8a8a8a">output</text>
+    <text x="798" y="232" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#a3a3a3">→ 8f3c.out.log · 全文</text>
+
+    <text x="722" y="266" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#8a8a8a">audit</text>
+    <text x="798" y="266" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#a3a3a3">→ call_id 3a91 · ok</text>
+
+    <g id="host-chips">
+      <rect x="700" y="290" width="128" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
+      <circle cx="718" cy="303" r="3.5" fill="#37b26c"/>
+      <text x="730" y="309" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#a3a3a3">host-a · pinned</text>
+
+      <rect x="840" y="290" width="112" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
+      <circle cx="858" cy="303" r="3.5" fill="#5a5a5a"/>
+      <text x="870" y="309" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#6f6f6f">host-b · 停用</text>
+
+      <rect x="964" y="290" width="144" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
+      <text x="980" y="309" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#a3a3a3">job 7f2 · running</text>
+    </g>
+  </g>
+</svg>
