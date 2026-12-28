@@ -210,6 +210,7 @@ body { background: var(--p-bg); color: var(--p-ink); }
   background: var(--p-surface); color: var(--muted); cursor: not-allowed;
 }
 .field :is(input, textarea)::placeholder { color: var(--muted); }
+.masked-input { -webkit-text-security: disc; }
 .mono-input { font-family: var(--font-mono) !important; font-size: 13px !important; }
 .input-row { display: flex; align-items: center; gap: 8px; }
 .input-row input { flex: 1 1 auto; min-width: 0; }

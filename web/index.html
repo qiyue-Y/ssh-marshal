@@ -108,7 +108,7 @@
             </label>
             <label class="field" for="username">
               <span class="field-label">用户名</span>
-              <input id="username" name="username" type="text" autocomplete="off" spellcheck="false" placeholder="deploy">
+              <input id="username" name="ssh-user" type="text" autocomplete="off" spellcheck="false" placeholder="deploy">
             </label>
             <div class="field field--full">
               <span class="field-label">认证方式</span>
@@ -131,7 +131,7 @@
           <div class="form-grid">
             <label class="field field--full" for="password" data-auth="password">
               <span class="field-label">口令</span>
-              <input id="password" name="password" type="password" autocomplete="new-password" placeholder="留空＝沿用原口令">
+              <input id="password" name="ssh-secret" class="masked-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="留空＝沿用原口令">
               <span id="password-hint" class="field-hint">编辑时留空＝沿用原口令；页面不回填明文。</span>
             </label>
             <label class="field field--full" for="key_path" data-auth="key" hidden>
@@ -181,7 +181,7 @@
             </label>
             <label class="field" for="elevate_password">
               <span class="field-label">提权口令</span>
-              <input id="elevate_password" name="elevate_password" type="password" autocomplete="new-password" placeholder="留空＝沿用登录口令">
+              <input id="elevate_password" name="ssh-elevate-secret" class="masked-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="留空＝沿用登录口令">
             </label>
           </div>
         </section>

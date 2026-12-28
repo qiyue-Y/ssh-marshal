@@ -755,6 +755,9 @@ function bindEvents() {
 }
 
 async function init() {
+  if (!CSS.supports('-webkit-text-security', 'disc')) {
+    for (const el of document.querySelectorAll('.masked-input')) el.type = 'password';
+  }
   state.token = readToken();
   bindEvents();
   if (!state.token) {
