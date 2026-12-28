@@ -3,6 +3,7 @@ ssh_marshal_hosts.json
 ssh_marshal_hosts.json.bak-*
 ssh_marshal_hosts.candidates.json
 hostkeys.json
+policy.json
 audit/
 output/
 *.tmp

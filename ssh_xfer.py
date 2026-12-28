@@ -89,7 +89,7 @@ def _write_blocks(fh, src, chunk: int, deadline: float | None, total: int | None
 
     为什么不"只 flush 收尾"：pipelined 写是异步入队的，中途抛异常或提前关通道时，
     已入队的写还会继续落服务端 —— 于是 part 的实际字节数在我们读完之后还会漂移，
-    续传点就建立在假状态上（100 上实测：中断时 12MB，下次看变成 60MB）。
+    续传点就建立在假状态上（真机实测：中断时 12MB，下次看变成 60MB）。
     每片 flush 实测同样 10.1 MB/s（不 flush 反而只有 5.9），既确定又不亏速度。
     """
     sent = 0

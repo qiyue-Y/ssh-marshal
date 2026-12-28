@@ -321,7 +321,7 @@ class UnknownSizePull(unittest.TestCase):
         self.assertLessEqual(len(part.read_bytes()), 2 * CH + 5, "上限按已写字节判")
 
     def test_stat_larger_than_content_reports_actual_bytes(self):
-        """100 上实测：/sys 报 4096、内容 18 字节 —— bytes/chunks 必须是实际落盘量。"""
+        """真机实测：/sys 报 4096、内容 18 字节 —— bytes/chunks 必须是实际落盘量。"""
         content = b"00:00:00:00:00:00\n"
         self.sftp.files["/sys/x"] = bytearray(content)
         self._force_stat("/sys/x", 4096)

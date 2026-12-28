@@ -9,8 +9,9 @@
 
 2026-09-29 起解除权限控制：原 ro 白名单 / rw 黑名单 / 人工 grant 三层判定全部移除
 （命令过滤挡不住蓄意绕行的 AI，却给每一条正常命令加了一轮往返）。服务端只在
-`username == "root"` 的主机上查一张自杀清单（policy.json 的 killlist），命中可由
-exec(force=true) 直接放行。真正的边界是远端账号自己的权限。
+受保护主机（`username == "root"`、`critical: true`、`guarded_hosts` 点名或本次带
+`elevate`）上查一张自杀清单（policy.json 的 killlist），命中可由 exec(force=true)
+直接放行。真正的边界是远端账号自己的权限。
 
 用法：
     ssh_marshal.py [serve]                                  # 作为 MCP 服务跑（stdio）
@@ -1650,7 +1651,7 @@ def _drop_remote(sftp, path: str) -> None:
 
 
 def _remote_rename(sftp, part: str, target: str, replace: bool) -> None:
-    """覆盖必须走 posix_rename：普通 rename 在目标已存在时回 Failure（100 实测）。"""
+    """覆盖必须走 posix_rename：普通 rename 在目标已存在时回 Failure（真机实测）。"""
     if replace:
         sftp.posix_rename(part, target)
     else:

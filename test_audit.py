@@ -109,14 +109,14 @@ class AuditWrites(AuditBase):
                        start: int = 1, end: int = 0, pattern: str = "", limit: int = 16384) -> dict:
             return {"found": True, "text": "x"}
 
-        S._remember_output_host("run-mem", "100")
+        S._remember_output_host("run-mem", "test-host")
         asyncio.run(tool("run-mem"))
         recs = self.records()
-        self.assertEqual({r["host"] for r in recs}, {"100"})
+        self.assertEqual({r["host"] for r in recs}, {"test-host"})
         self.assertEqual(recs[0]["event"], "result")
 
     def test_read_output_resolves_host_from_audit_after_restart(self):
-        S.audit({"host": "66", "event": "executed", "output_id": "run-disk"})
+        S.audit({"host": "other-host", "event": "executed", "output_id": "run-disk"})
         with S._OUTPUT_HOSTS_LOCK:
             S._OUTPUT_HOSTS.clear()  # 模拟服务重启后内存表为空
 
@@ -126,7 +126,7 @@ class AuditWrites(AuditBase):
             return {"found": True, "text": "x"}
 
         asyncio.run(tool("run-disk"))
-        self.assertEqual({r["host"] for r in self.records()}, {"66"})
+        self.assertEqual({r["host"] for r in self.records()}, {"other-host"})
 
     def test_old_file_is_rotated(self):
         S.audit({"host": "h1", "event": "old"})

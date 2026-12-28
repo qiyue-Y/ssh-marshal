@@ -12,10 +12,10 @@
 
 **实测证据**
 - 离线：`test_connect_refusals.py` 69 例全绿（新增 6 例并发：首连只建一条、死连接替换、失败不关共享连接、在途 reset busy、同目标传输串行、并发 prune 不抛异常）。
-- 真机 100：5 条并发 `exec` 全部 `exit_code=0`；`POOL._clients` 始终为 1；5 条 `sleep 2` 墙钟 4.01s（串行会 ≥10s），确认真并行；在途 `session_reset` 返回 `{reset:false, reason:"active_commands", active:1}`；命令结束后 reset 返回 `{reset:true, cwd:"~"}`、连接数为 0。
+- 真机（测试机）：5 条并发 `exec` 全部 `exit_code=0`；`POOL._clients` 始终为 1；5 条 `sleep 2` 墙钟 4.01s（串行会 ≥10s），确认真并行；在途 `session_reset` 返回 `{reset:false, reason:"active_commands", active:1}`；命令结束后 reset 返回 `{reset:true, cwd:"~"}`、连接数为 0。
 - 并发上限（每台最多几条 channel）本次未做，按 `DESIGN.md` 留到有实际压力再加。
 
-**现状**
+**现状（改动前）**
 - `Pool._locks` 只定义、从未调用；`Pool.client()` 的 check-then-create 无锁，并发首连会建两条连接并泄漏一条。
 - `run_command` 失败时直接 `POOL.close(alias)`，会关掉别的调用正在用的连接；`session_reset` 同样能掐断在途命令。
 - `OS.prune` 每次 exec 都跑，无锁且 `f.stat()` 无容错，并发时可能抛 `FileNotFoundError` 把正常执行打失败。
@@ -38,7 +38,7 @@
 **验收**
 - 单元用例：10 线程同时首连只建一条连接；失败重试不关共享连接；`session_reset` 在途时返回 `busy`、结束后能正常 reset；同 key 传输锁串行；并发 prune 不抛异常。
 - 全量离线与 paramiko 用例通过：`test_ssh_guard.py`、`test_output_store.py`、`test_audit.py`、`test_connect_refusals.py`、`test_ssh_jobs.py`、`test_ssh_xfer.py`、`smoke_stdio.py`。
-- 真机（100）：并发 5 条 `exec` 全部 `exit_code=0`；在途命令期间 `session_reset` 返回 `busy`。
+- 真机（测试机）：并发 5 条 `exec` 全部 `exit_code=0`；在途命令期间 `session_reset` 返回 `busy`。
 
 **风险 / 回退**
 - 风险：`client()` 在建连期间持有 per-host 锁，同主机的其它调用会等待；这是有意的，避免重复握手。
@@ -55,11 +55,11 @@
 - `policy.json` 从 25 条扩到 72 条，覆盖电源/启动、磁盘、登录、数据、虚拟化五类。
 - `ssh_guard.py` 新增就地改敏感文件检查：`rm`/`cp`/`mv`/`install`/`ln`/`sed`/`truncate` 的操作数命中 `authorized_keys`/`sshd_config`/`sudoers` 等即拦。
 - `test_ssh_guard.py` 33 例全绿（新增 6 组命中 + 1 组不误杀对照）；`test_connect_refusals.py` 71 例全绿（新增 exec / put_file 的 `force_reason` 审计用例）。
-- 真机 100（临时把 100 当 guarded 主机，只用 `/tmp` 下的临时 `authorized_keys`）：`rm` 被 `deny:敏感文件被就地改写` 拦下、文件仍在；带 `force_reason` 后执行成功、文件删除，审计 intent/executed 两条都带理由。
+- 真机（测试机；临时把它当 guarded 主机，只用 `/tmp` 下的临时 `authorized_keys`）：`rm` 被 `deny:敏感文件被就地改写` 拦下、文件仍在；带 `force_reason` 后执行成功、文件删除，审计 intent/executed 两条都带理由。
 - `passwd` 仍保持拦截：无 PTY 时它本来也无法完成，且改口令难回滚；不误杀对照用 `systemctl status/restart`、`docker ps`、`kubectl delete pod` 等。
-- 未覆盖并已写进 README：`chmod 000`、`vi`、`sudo` 包装器这类形态（静态切片看不见）。
+- 未覆盖并已写进 AGENTS.md（拦截判定）：`chmod 000`、`vi`、`sudo` 包装器这类形态（静态切片看不见）。
 
-**现状**
+**现状（改动前）**
 - 25 条清单按「程序在段首」匹配；`systemctl reboot/poweroff`、`telinit 0/6` 等不命中。
 - 敏感写目标只有 8 条，`.bashrc`、`.ssh/rc`、`/etc/profile.d` 不在内。
 - `force=true` 一步过，审计只记 `rule="forced"`，没有理由字段。
@@ -73,7 +73,7 @@
 - `policy.json`：扩展 `killlist`。
 - `ssh_guard.py`：必要的匹配辅助（若现有多 token 前缀规则够用则不改逻辑）。
 - `ssh_marshal.py`：`exec` / `put_file` 的 `force` 旁增加 `force_reason` 字段并写入审计；MCP schema 增加可选参数。
-- `README.md`：清单边界与 `force_reason` 用法。
+- `AGENTS.md`（原 README）：清单边界与 `force_reason` 用法。
 - `test_ssh_guard.py`：每类至少一条命中 + 一条不误杀。
 
 **验收**
@@ -96,9 +96,9 @@
 - `exec` 与 `put_file` 都会在写入前备份到远端 `~/.sshmarshal-backups/<时间戳>-<短id>/`；备份失败返回 `{blocked:true, reason:"backup_failed"}`，原文件不动；返回值和审计带 `backup` 路径。
 - `audit_tail(only_risky=true)` 只回 blocked / forced / 失败 / 异常 / 备份；正常成功命令不出现。
 - 离线：`test_connect_refusals.py` 77 例全绿（新增 5 条备份 + 1 条 only_risky）；`test_ssh_guard.py` 35 例全绿（新增 2 条写目标清单用例）。
-- 真机 100（只用 `/tmp` 临时 `authorized_keys`）：`exec rm` 后备份文件 `00-authorized_keys` 存在；`put_file` 覆盖前备份内容为 `old`，覆盖成功；临时文件与备份目录已清理。
+- 真机（测试机；只用 `/tmp` 临时 `authorized_keys`）：`exec rm` 后备份文件 `00-authorized_keys` 存在；`put_file` 覆盖前备份内容为 `old`，覆盖成功；临时文件与备份目录已清理。
 
-**现状**
+**现状（改动前）**
 - 改 `sshd_config`、`authorized_keys` 这类文件改坏了不可回滚；审计全文原样落盘，用户不会逐条看。
 
 **目标**
@@ -108,7 +108,7 @@
 **范围**
 - `ssh_marshal.py`：敏感写路径、备份命令、`audit_tail`。
 - `ssh_guard.py`：复用 `SENSITIVE_WRITE_TARGETS`。
-- `README.md`、`test_connect_refusals.py`、`test_audit.py`。
+- 文档、`test_connect_refusals.py`、`test_audit.py`。
 
 **验收**
 - 覆盖 `sshd_config`：先出现备份文件，再写入；备份失败时命令被拒。
@@ -131,9 +131,9 @@
 - `shell_init` 只在用户命令前生效，备份 / md5 / job 脚本等内部命令不 source。
 - detach 路径同样支持：`bash -lc` 与 shell_init 在交给远端 job wrapper 之前就拼好；审计仍记用户原话（2026-11-28 起响应不再回显命令）。
 - 离线：`test_connect_refusals.py` 83 例全绿（新增 5 条 bootstrapping 用例），`smoke_stdio` 断言 `exec` schema 含 `login_shell`。
-- 真机 100（`/tmp` 下临时 env.sh，验完清理）：不配 `shell_init` 时 `echo $SSHMARSHAL_PROBE` 得 `empty`，配上后得 `hello`；指向不存在的片段时 `exit_code=97`、stderr 同时有 bash 的缺文件报错与 `[sshmarshal] shell_init 失败`、stdout 为空（命令没执行）；`login_shell=true` 下 `echo $0` 得 `bash`。
+- 真机（测试机；`/tmp` 下临时 env.sh，验完清理）：不配 `shell_init` 时 `echo $SSHMARSHAL_PROBE` 得 `empty`，配上后得 `hello`；指向不存在的片段时 `exit_code=97`、stderr 同时有 bash 的缺文件报错与 `[sshmarshal] shell_init 失败`、stdout 为空（命令没执行）；`login_shell=true` 下 `echo $0` 得 `bash`。
 
-**现状**
+**现状（改动前）**
 - 每条命令独立执行，conda/venv/export 需要调用方自己拼 `source ... && ...`。
 
 **目标**
@@ -167,9 +167,9 @@
 - 预算：`defaults.xfer_max_files`（默认 2000）与总字节超限在开始前拒；总时长用 `xfer_timeout_s`，中途超时 `aborted` 并保留已传部分。
 - v1 与 `elevate` 互斥，明确返回 `elevate_recursive_unsupported`；不做 `rsync --delete`。
 - 离线：`test_connect_refusals.py` 90 例全绿（新增 7 条目录用例，覆盖空目录、软链、逐目标清单、覆盖前备份、文件数上限、远端非目录）。
-- 真机 100（`/tmp`）：含空目录的树上传 2 文件 / 3 目录，`find` 确认远端空目录存在；下载回来两个文件 md5 与原文一致、空目录重建；目录覆盖 `authorized_keys` 时先产生备份（备份内容 `oldkey`、目标变为 `newkey`）。远端临时目录与备份目录均已清理。Windows 本机建软链需要特权，软链跳过路径只有离线用例覆盖（未做真机验证）。
+- 真机（测试机；`/tmp`）：含空目录的树上传 2 文件 / 3 目录，`find` 确认远端空目录存在；下载回来两个文件 md5 与原文一致、空目录重建；目录覆盖 `authorized_keys` 时先产生备份（备份内容 `oldkey`、目标变为 `newkey`）。远端临时目录与备份目录均已清理。Windows 本机建软链需要特权，软链跳过路径只有离线用例覆盖（未做真机验证）。
 
-**现状（原）**
+**现状（改动前）**
 - `put_file`/`get_file` 只传单文件，目录要靠调用方自己 `tar`。
 
 **目标**

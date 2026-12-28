@@ -3,7 +3,7 @@
 # ///
 """自杀清单守卫的离线用例：裸 python 即可，不需要 paramiko 和 mcp。
 
-清单实际内容取自仓库的 policy.json，所以改条目时这里会跟着红/绿。
+清单实际内容取自仓库的 policy.example.json，所以改条目时这里会跟着红/绿。
 
     python test_ssh_guard.py
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 import ssh_guard as G
 
 HERE = Path(__file__).resolve().parent
-CFG = G.load_guard(json.loads((HERE / "policy.json").read_text(encoding="utf-8")))
+CFG = G.load_guard(json.loads((HERE / "policy.example.json").read_text(encoding="utf-8")))
 
 
 def blocked(command: str) -> bool:
@@ -293,7 +293,7 @@ class GuardScope(unittest.TestCase):
         self.assertTrue(G.check("rm -rf /", self.CFG) is not None)
 
     def test_guarded_hosts_loaded_from_policy_json(self):
-        raw = json.loads((HERE / "policy.json").read_text(encoding="utf-8"))
+        raw = json.loads((HERE / "policy.example.json").read_text(encoding="utf-8"))
         loaded = G.load_guard(raw)
         self.assertEqual(loaded.guarded_hosts, frozenset(raw.get("guarded_hosts") or []))
         # 清单条目不能因为加了 guarded_hosts 就掉

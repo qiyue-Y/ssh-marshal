@@ -11,9 +11,7 @@
     "job_retention_days": 7,
     "job_max_concurrent": 8
   },
-  "guarded_hosts": [
-    "66"
-  ],
+  "guarded_hosts": [],
   "killlist": [
     "mkfs*",
     "wipefs",

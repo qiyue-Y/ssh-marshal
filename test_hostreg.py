@@ -37,7 +37,7 @@ def key_blob(text: str) -> str:
 
 class Validation(unittest.TestCase):
     def test_good_entry_has_no_errors(self):
-        errors, warnings = R.validate("100", entry(), set(), is_new=True)
+        errors, warnings = R.validate("test-host", entry(), set(), is_new=True)
         self.assertEqual(errors, [])
         self.assertEqual(warnings, [])
 
@@ -80,41 +80,41 @@ class Save(unittest.TestCase):
         self.path = self.dir / "hosts.json"
 
     def test_atomic_write_and_comment_preserved(self):
-        self.path.write_text(json.dumps({"_说明": "手工注释", "100": entry()}, ensure_ascii=False), encoding="utf-8")
+        self.path.write_text(json.dumps({"_说明": "手工注释", "test-host": entry()}, ensure_ascii=False), encoding="utf-8")
         reg = R.Registry(self.path)
-        reg.upsert("66", entry(address="10.0.0.66"))
+        reg.upsert("other-host", entry(address="10.0.0.20"))
         reg.save()
         data = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(data["_说明"], "手工注释")
-        self.assertEqual(data["100"]["address"], "10.0.0.10")
-        self.assertEqual(data["66"]["address"], "10.0.0.66")
+        self.assertEqual(data["test-host"]["address"], "10.0.0.10")
+        self.assertEqual(data["other-host"]["address"], "10.0.0.20")
         self.assertEqual(list(self.dir.glob("hosts.json.bak-*")), [])
         self.assertFalse((self.dir / "hosts.json.tmp").exists(), "临时文件不能留下")
 
     def test_unknown_fields_survive_update(self):
-        self.path.write_text(json.dumps({"100": {**entry(), "future_field": "keep-me"}}), encoding="utf-8")
+        self.path.write_text(json.dumps({"test-host": {**entry(), "future_field": "keep-me"}}), encoding="utf-8")
         reg = R.Registry(self.path)
-        reg.upsert("100", entry(username="ops"))
+        reg.upsert("test-host", entry(username="ops"))
         reg.save()
         data = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(data["100"]["future_field"], "keep-me")
-        self.assertEqual(data["100"]["username"], "ops")
+        self.assertEqual(data["test-host"]["future_field"], "keep-me")
+        self.assertEqual(data["test-host"]["username"], "ops")
 
     def test_password_empty_keeps_old_value(self):
-        self.path.write_text(json.dumps({"100": entry(password="old-secret")}), encoding="utf-8")
+        self.path.write_text(json.dumps({"test-host": entry(password="old-secret")}), encoding="utf-8")
         reg = R.Registry(self.path)
-        reg.upsert("100", entry(password="", username="ops"))
+        reg.upsert("test-host", entry(password="", username="ops"))
         reg.save()
         data = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(data["100"]["password"], "old-secret")
-        self.assertEqual(data["100"]["username"], "ops")
+        self.assertEqual(data["test-host"]["password"], "old-secret")
+        self.assertEqual(data["test-host"]["username"], "ops")
 
     def test_password_filled_replaces(self):
-        self.path.write_text(json.dumps({"100": entry(password="old")}), encoding="utf-8")
+        self.path.write_text(json.dumps({"test-host": entry(password="old")}), encoding="utf-8")
         reg = R.Registry(self.path)
-        reg.upsert("100", entry(password="new"))
+        reg.upsert("test-host", entry(password="new"))
         reg.save()
-        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["100"]["password"], "new")
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["test-host"]["password"], "new")
 
     def test_rename_moves_entry_and_keeps_password(self):
         self.path.write_text(
@@ -131,12 +131,12 @@ class Save(unittest.TestCase):
         self.assertEqual(data["new"]["future_field"], "keep-me", "未知键跟着条目走")
 
     def test_remove_and_flag(self):
-        self.path.write_text(json.dumps({"100": entry()}), encoding="utf-8")
+        self.path.write_text(json.dumps({"test-host": entry()}), encoding="utf-8")
         reg = R.Registry(self.path)
-        self.assertTrue(reg.set_flag("100", "disabled", True))
-        self.assertFalse(reg.set_flag("100", "purpose", True), "只允许布尔能力位")
-        self.assertTrue(reg.remove("100"))
-        self.assertFalse(reg.remove("100"))
+        self.assertTrue(reg.set_flag("test-host", "disabled", True))
+        self.assertFalse(reg.set_flag("test-host", "purpose", True), "只允许布尔能力位")
+        self.assertTrue(reg.remove("test-host"))
+        self.assertFalse(reg.remove("test-host"))
         reg.save()
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {})
 

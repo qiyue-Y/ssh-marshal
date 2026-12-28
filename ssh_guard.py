@@ -1,4 +1,4 @@
-"""纯标准库的自杀清单守卫：只在 root 账号主机上生效，挡手滑，不挡绕过。
+"""纯标准库的自杀清单守卫：只在受保护主机上生效，挡手滑，不挡绕过。
 
 与 ssh_marshal.py 分开是为了让单测不需要装 paramiko 和 mcp 就能跑。
 
@@ -6,8 +6,9 @@
 （2026-09-29 决策：命令过滤挡不住蓄意绕行的 AI，代价是每轮往返）。这里只留三类
 「把自己搞死」形态：毁盘、锁在门外、把 ssh 关掉。
 
-查不查这张表：`username == "root"` 的主机恒查；非 root 主机要在 `policy.json` 的
-`guarded_hosts` 里点名才查（比如跑着共享业务的机器，账号不是 root 也值得挡一手手滑）。
+查不查这张表：`username == "root"` 的主机恒查；非 root 主机在 `policy.json` 的
+`guarded_hosts` 点名、凭据标 `critical: true` 或本次带 `elevate=true` 时也查
+（比如跑着共享业务的机器，账号不是 root 也值得挡一手手滑）。
 """
 
 from __future__ import annotations
@@ -339,7 +340,7 @@ def check_write_target(path: str) -> Hit | None:
     """传输落点检查：写这些文件 = 下次登录不上或提权面失控。
 
     和 exec 的重定向/tee 检查共用同一份 SENSITIVE_WRITE_TARGETS。SFTP 的写不经过
-    命令串，100 上实测「exec 追加 authorized_keys 被拦、SFTP 打开同一路径畅通」，
+    命令串，真机实测「exec 追加 authorized_keys 被拦、SFTP 打开同一路径畅通」，
     所以这一道必须由传输通道自己走，否则传输就是清单的绕过口。
     """
     target = _collapse_path(path)

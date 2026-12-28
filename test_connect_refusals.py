@@ -25,7 +25,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
-_REPO_GUARD = json.loads((HERE / "policy.json").read_text(encoding="utf-8"))
+_REPO_GUARD = json.loads((HERE / "policy.example.json").read_text(encoding="utf-8"))
 
 # 必须在 import ssh_marshal 之前设好，模块在导入期读环境变量
 _TMP = Path(tempfile.mkdtemp(prefix="ssh-marshal-selftest-"))
@@ -33,7 +33,7 @@ _HOSTS = _TMP / "hosts.json"
 _AUDIT = _TMP / "audit.jsonl"
 _POLICY = _TMP / "policy.json"
 # 清单条目跟着仓库走，guarded_hosts 钉死成用例自己的别名 ——
-# 否则用户哪天把 100 加进 guarded_hosts，"非 root 不拦"那条用例会跟着变红
+# 否则用户哪天把测试机加进 guarded_hosts，"非 root 不拦"那条用例会跟着变红
 _POLICY.write_text(
     json.dumps(
         {
@@ -55,7 +55,7 @@ import ssh_guard as G  # noqa: E402
 import ssh_marshal as M  # noqa: E402
 import output_store as OS  # noqa: E402
 
-REAL_IP = os.environ.get("SSHMARSHAL_TEST_REAL_IP", "192.0.2.100")  # 真机握手用例用；默认文档保留地址，不可达就 skip
+REAL_IP = os.environ.get("SSHMARSHAL_TEST_REAL_IP", "192.0.2.10")  # 真机握手用例用；默认文档保留地址，不可达就 skip
 WRONG_FP = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 
@@ -93,8 +93,8 @@ class Preflight(unittest.TestCase):
         self.assertEqual(res["reason"], "credential_missing")
 
     def test_unpinned_host_refused(self):
-        write_hosts({"100": {"address": REAL_IP, "username": "user", "auth": "password", "password": "x"}})
-        res = M.execute("100", "hostname")
+        write_hosts({"test-host": {"address": REAL_IP, "username": "user", "auth": "password", "password": "x"}})
+        res = M.execute("test-host", "hostname")
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "host_key_unpinned")
         self.assertIn("pin_hostkey", res["hint"])
@@ -105,7 +105,7 @@ class Preflight(unittest.TestCase):
             self.skipTest(f"{REAL_IP}:22 不可达 —— 这条要真握手才能拿到对方主机密钥，离开校园网跑不了")
         write_hosts(
             {
-                "100": {
+                "test-host": {
                     "address": REAL_IP,
                     "username": "user",
                     "auth": "password",
@@ -114,10 +114,10 @@ class Preflight(unittest.TestCase):
                 }
             }
         )
-        res = M.execute("100", "hostname")
+        res = M.execute("test-host", "hostname")
         if "指纹不匹配" not in res.get("stderr", "") and "timed out" in res.get("stderr", ""):
             # 刚重装/网络抖动时 KEX 会先超时，拿不到对方密钥 —— 那是抖动，不是守卫失效
-            res = M.execute("100", "hostname")
+            res = M.execute("test-host", "hostname")
         if "指纹不匹配" not in res.get("stderr", ""):
             self.skipTest(f"{REAL_IP} 这次没能完成握手（{str(res)[:80]}），换个时刻再验")
         self.assertNotIn("blocked", res, "策略放行，但连接应失败")
@@ -128,7 +128,7 @@ class Preflight(unittest.TestCase):
     def test_audit_records_every_block(self):
         write_hosts({})
         M.execute("nosuchhost", "hostname")
-        M.execute("100", "rm -rf /tmp/x")
+        M.execute("test-host", "rm -rf /tmp/x")
         lines = [json.loads(l) for l in _AUDIT.read_text(encoding="utf-8").splitlines()]
         blocked = [r for r in lines if r["event"] == "blocked"]
         self.assertGreaterEqual(len(blocked), 2)
@@ -138,7 +138,7 @@ class Preflight(unittest.TestCase):
     def test_list_hosts_has_no_password(self):
         write_hosts(
             {
-                "100": {
+                "test-host": {
                     "address": REAL_IP,
                     "username": "user",
                     "auth": "password",
@@ -152,14 +152,14 @@ class Preflight(unittest.TestCase):
         blob = json.dumps(data, ensure_ascii=False)
         self.assertNotIn("super-secret", blob)
         self.assertNotIn("key_path", blob)
-        entry = next(h for h in data["hosts"] if h["alias"] == "100")
+        entry = next(h for h in data["hosts"] if h["alias"] == "test-host")
         self.assertFalse(entry["privileged"], "非 root 主机不查 killlist")
         self.assertEqual(entry["guard"], "none")
 
     def test_obsolete_credential_keys_are_ignored(self):
         """rw_allowed 已从模型里删掉：凭据文件里残留的这条键必须被静默忽略，不能报错。"""
-        write_hosts({"100": {"address": REAL_IP, "username": "user", "password": "x", "hostKey": WRONG_FP, "rw_allowed": True}})
-        cred = M.HOSTS.get()["100"]
+        write_hosts({"test-host": {"address": REAL_IP, "username": "user", "password": "x", "hostKey": WRONG_FP, "rw_allowed": True}})
+        cred = M.HOSTS.get()["test-host"]
         self.assertFalse(hasattr(cred, "rw_allowed"))
         self.assertEqual(cred.address, REAL_IP)
 
@@ -186,28 +186,28 @@ class PinHostkey(unittest.TestCase):
         self.assertTrue(key_type)
 
     def test_first_pin_requires_explicit_trust(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         reset_pins()
         with mock.patch.object(M, "probe_hostkey", return_value=("SHA256:livefp", "ssh-ed25519")):
-            out = M._tool_pin_hostkey("100")
+            out = M._tool_pin_hostkey("test-host")
         self.assertTrue(out["probed"])
         self.assertIsNone(out["pinned"])
         self.assertTrue(out["writable"])
         self.assertFalse(Path(os.environ["SSHMARSHAL_HOSTKEYS"]).exists(), "不带 trust 就绝不能落盘")
 
         with mock.patch.object(M, "probe_hostkey", return_value=("SHA256:livefp", "ssh-ed25519")):
-            out = M._tool_pin_hostkey("100", trust=True)
+            out = M._tool_pin_hostkey("test-host", trust=True)
         self.assertTrue(out["match"])
-        self.assertEqual(M.PINS.get()["100"], "SHA256:livefp")
-        pin, source = M.effective_pin("100", M.HOSTS.get()["100"])
+        self.assertEqual(M.PINS.get()["test-host"], "SHA256:livefp")
+        pin, source = M.effective_pin("test-host", M.HOSTS.get()["test-host"])
         self.assertEqual((pin, source), ("SHA256:livefp", "hostkeys"), "落盘后 exec 的 preflight 就能过了")
 
     def test_mismatch_against_pinned_value_is_not_overwritable(self):
         """凭据文件钉过的主机对不上：那是人的事，工具不覆盖，也不写 hostkeys.json 去绕。"""
-        write_hosts({"100": {**self.CRED, "hostKey": WRONG_FP}})
+        write_hosts({"test-host": {**self.CRED, "hostKey": WRONG_FP}})
         reset_pins()
         with mock.patch.object(M, "probe_hostkey", return_value=("SHA256:other", "ssh-ed25519")):
-            out = M._tool_pin_hostkey("100", trust=True)
+            out = M._tool_pin_hostkey("test-host", trust=True)
         self.assertFalse(out["match"])
         self.assertFalse(out["writable"])
         self.assertEqual(out["pin_source"], "credential")
@@ -215,16 +215,16 @@ class PinHostkey(unittest.TestCase):
         self.assertIn("hostKey", out["hint"])
 
     def test_pin_from_hostkeys_used_when_credential_has_none(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         reset_pins()
-        M.save_pin("100", "SHA256:fromstore")
-        pin, source = M.effective_pin("100", M.HOSTS.get()["100"])
+        M.save_pin("test-host", "SHA256:fromstore")
+        pin, source = M.effective_pin("test-host", M.HOSTS.get()["test-host"])
         self.assertEqual((pin, source), ("SHA256:fromstore", "hostkeys"))
 
     def test_probe_failure_returns_payload(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         with mock.patch.object(M, "probe_hostkey", side_effect=OSError("connection refused")):
-            out = M._tool_pin_hostkey("100")
+            out = M._tool_pin_hostkey("test-host")
         self.assertFalse(out["probed"])
         self.assertEqual(out["reason"], "probe_failed")
 
@@ -312,9 +312,9 @@ class ExecWiring(unittest.TestCase):
     """
 
     def test_big_output_is_clipped_inline_but_reachable_by_reference(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", fake_run(5000)):
-            res = M.execute("100", "make -j8")
+            res = M.execute("test-host", "make -j8")
         self.assertEqual(res["exit_code"], 2)
         self.assertTrue(res["truncated"])
         self.assertIn("省略", res["stdout"], "内联该是头尾两截")
@@ -330,9 +330,9 @@ class ExecWiring(unittest.TestCase):
         self.assertIn("row 05000 compiling", tail["text"])
 
     def test_audit_carries_the_output_reference(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", fake_run(5000)):
-            res = M.execute("100", "make -j8")
+            res = M.execute("test-host", "make -j8")
         hit = [r for r in M.audit_tail(None, 30) if r.get("output_id") == res["output_id"]]
         self.assertEqual(len(hit), 1, "审计必须能顺 output_id 走到全文")
         self.assertEqual(hit[0]["exit_code"], 2)
@@ -345,15 +345,15 @@ class ExecWiring(unittest.TestCase):
 
     def test_unwritable_output_dir_blocks(self):
         """写不了全文日志就不执行：与审计同为必备件，不许静默降级成「只有内存里那份」。"""
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "OUTPUT_ROOT", Path("Z:\\nope\\output")):
-            res = M.execute("100", "make -j8")
+            res = M.execute("test-host", "make -j8")
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "output_unwritable")
 
     def test_max_duration_is_not_clamped(self):
         """传多大用多大：长构建靠调用方给时长，服务端不再压回 300s。"""
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         seen = {}
 
         def spy(cred, pin, command, cwd, idle_s, max_s, spill, elevate=False, login_shell=False, shell_init=False):
@@ -363,10 +363,10 @@ class ExecWiring(unittest.TestCase):
             return M.RunResult(exit_code=0, stdout="", stderr="", truncated=False, timed_out=None, output_id=spill.run_id, stats=spill.stats())
 
         with mock.patch.object(M, "run_command", spy):
-            M.execute("100", "cmake --build .", max_duration=7200)
+            M.execute("test-host", "cmake --build .", max_duration=7200)
         self.assertEqual(seen["max_s"], 7200)
         with mock.patch.object(M, "run_command", spy):
-            M.execute("100", "cmake --build .")
+            M.execute("test-host", "cmake --build .")
         self.assertEqual(seen["max_s"], M.GUARD.get().max_duration_s)
 
 
@@ -379,25 +379,25 @@ class Elevate(unittest.TestCase):
         reset_pins()
 
     def test_not_configured_is_a_clean_block(self):
-        write_hosts({"100": dict(self.CRED)})
-        res = M.execute("100", "id", elevate=True)
+        write_hosts({"test-host": dict(self.CRED)})
+        res = M.execute("test-host", "id", elevate=True)
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "elevate_not_configured")
         self.assertIn("elevate", res["hint"])
 
     def test_elevate_forces_the_killlist_even_on_an_unguarded_host(self):
-        """100 既非 root 也没被 guarded_hosts 点名，但提权命令必须查表。"""
-        write_hosts({"100": {**self.CRED, "elevate": True}})
-        res = M.execute("100", "mkfs.ext4 /dev/sda1", elevate=True)
+        """测试机既非 root 也没被 guarded_hosts 点名，但提权命令必须查表。"""
+        write_hosts({"test-host": {**self.CRED, "elevate": True}})
+        res = M.execute("test-host", "mkfs.ext4 /dev/sda1", elevate=True)
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "killlisted")
 
     def test_same_command_passes_without_elevate(self):
         """反向对照：同一条命令不提权时不查表 —— 证明拦它的确实是 elevate 而不是别的。"""
-        write_hosts({"100": {**self.CRED, "elevate": True}})
+        write_hosts({"test-host": {**self.CRED, "elevate": True}})
         CALLS.clear()
         with mock.patch.object(M, "run_command", fake_run(0)):
-            res = M.execute("100", "mkfs.ext4 /dev/sda1")
+            res = M.execute("test-host", "mkfs.ext4 /dev/sda1")
         self.assertFalse(res.get("blocked", False))
 
     def test_sudo_wrap_keeps_the_password_out_of_argv(self):
@@ -421,14 +421,14 @@ class Elevate(unittest.TestCase):
 
     def test_elevate_without_any_password_is_blocked(self):
         """空口令喂给 sudo -S 会一直等输入，最后报成 idle 超时 —— 那是假故障，提前拒。"""
-        write_hosts({"100": {"address": REAL_IP, "username": "testuser", "auth": "key", "hostKey": WRONG_FP, "elevate": True}})
-        res = M.execute("100", "id", elevate=True)
+        write_hosts({"test-host": {"address": REAL_IP, "username": "testuser", "auth": "key", "hostKey": WRONG_FP, "elevate": True}})
+        res = M.execute("test-host", "id", elevate=True)
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "elevate_password_missing")
 
     def test_channel_gets_password_on_stdin_not_in_command(self):
         """run_command 的提权路径：exec 的是包装串，口令只从 stdin 走。"""
-        cred = M.HostCred(alias="100", address="1", username="testuser", password="login-secret", elevate=True, host_key=WRONG_FP)
+        cred = M.HostCred(alias="test-host", address="1", username="testuser", password="login-secret", elevate=True, host_key=WRONG_FP)
         sent = {}
 
         class FakeChan:
@@ -477,12 +477,12 @@ class Elevate(unittest.TestCase):
         self.assertTrue(sent.get("stdin_closed"), "喂完口令必须关 stdin，否则错口令会挂到 idle 超时")
 
     def test_audit_and_payload_mark_elevation_without_leaking(self):
-        write_hosts({"100": {**self.CRED, "elevate": True}})
+        write_hosts({"test-host": {**self.CRED, "elevate": True}})
         with mock.patch.object(M, "run_command", fake_run(0)):
-            res = M.execute("100", "id -u", elevate=True)
+            res = M.execute("test-host", "id -u", elevate=True)
         self.assertTrue(res["elevated"])
         self.assertEqual(res["ran_as"], "root")
-        recs = M.audit_tail("100", 20)
+        recs = M.audit_tail("test-host", 20)
         self.assertTrue(any(r.get("event") == "executed" and r.get("elevated") for r in recs))
         blob = _AUDIT.read_text(encoding="utf-8") + json.dumps(res, ensure_ascii=False)
         self.assertNotIn("login-secret", blob, "审计与返回值里绝不能出现口令")
@@ -493,11 +493,11 @@ class KilllistWiring(unittest.TestCase):
     """清单只在 root 主机或被 guarded_hosts 点名的主机上生效，命中后 force=true 可越过。"""
 
     def test_unnamed_nonroot_host_is_not_guarded(self):
-        """100 没被点名（用例自己的 policy 里只点了 guarded-user）→ 原样放行。"""
-        write_hosts({"100": dict(PINNED)})
+        """测试机没被点名（用例自己的 policy 里只点了 guarded-user）→ 原样放行。"""
+        write_hosts({"test-host": dict(PINNED)})
         CALLS.clear()
         with mock.patch.object(M, "run_command", fake_run(0)):
-            res = M.execute("100", "rm -rf /")
+            res = M.execute("test-host", "rm -rf /")
         self.assertFalse(res.get("blocked", False))
         self.assertEqual(CALLS[-1][2], "rm -rf /", "命令原样发给远端，服务端没动它")
 
@@ -516,12 +516,12 @@ class KilllistWiring(unittest.TestCase):
         self.assertEqual(res["forced_rule"], "deny:mkfs*")
 
     def test_list_hosts_reports_why_a_host_is_guarded(self):
-        write_hosts({"guarded-user": dict(PINNED), "100": dict(PINNED), "admin": dict(ROOT_PINNED)})
+        write_hosts({"guarded-user": dict(PINNED), "test-host": dict(PINNED), "admin": dict(ROOT_PINNED)})
         data = M._tool_list_hosts()
         by = {h["alias"]: h for h in data["hosts"]}
         self.assertEqual((by["admin"]["guard"], by["admin"]["guard_reason"]), ("killlist", "root 账号"))
         self.assertEqual((by["guarded-user"]["guard"], by["guarded-user"]["guard_reason"]), ("killlist", "guarded_hosts 点名"))
-        self.assertEqual((by["100"]["guard"], by["100"]["guard_reason"]), ("none", ""))
+        self.assertEqual((by["test-host"]["guard"], by["test-host"]["guard_reason"]), ("none", ""))
         self.assertEqual(data["guarded_hosts"], ["guarded-user"])
 
     def test_root_host_hit_is_blocked_with_hint(self):
@@ -648,8 +648,8 @@ class DetachWiring(unittest.TestCase):
         return _run
 
     def test_elevate_is_refused(self):
-        write_hosts({"100": dict(PINNED)})
-        res = M.execute("100", "sleep 999", elevate=True, detach=True)
+        write_hosts({"test-host": dict(PINNED)})
+        res = M.execute("test-host", "sleep 999", elevate=True, detach=True)
         self.assertTrue(res.get("blocked"))
         self.assertEqual(res.get("reason"), "elevate_detach_unsupported")
 
@@ -682,38 +682,38 @@ class DetachWiring(unittest.TestCase):
         self.assertIn("printf '%s\\n' 'mkfs.ext4 /dev/sda1'", seen[0], "命令必须以整体引号进脚本")
 
     def test_busy_refusal(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", self._run_with(b"BUSY 8\n")):
-            res = M.execute("100", "sleep 1", detach=True)
+            res = M.execute("test-host", "sleep 1", detach=True)
         self.assertTrue(res.get("blocked"))
         self.assertEqual(res.get("reason"), "too_many_jobs")
         self.assertEqual(res.get("busy"), 8)
 
     def test_job_tools_reject_bad_id_without_connecting(self):
-        write_hosts({"100": dict(PINNED)})
-        self.assertEqual(M._tool_job_status("100", "job-x").get("error"), "invalid_job_id")
-        self.assertEqual(M._tool_job_kill("100", "../../etc").get("error"), "invalid_job_id")
+        write_hosts({"test-host": dict(PINNED)})
+        self.assertEqual(M._tool_job_status("test-host", "job-x").get("error"), "invalid_job_id")
+        self.assertEqual(M._tool_job_kill("test-host", "../../etc").get("error"), "invalid_job_id")
 
     def test_job_kill_parses_result(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", self._run_with(b"result=terminated\n")):
-            res = M._tool_job_kill("100", "job-1a2b3c4d-abcd")
+            res = M._tool_job_kill("test-host", "job-1a2b3c4d-abcd")
         self.assertEqual(res["result"], "terminated")
 
     def test_job_kill_reaps_lost_job(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", self._run_with(b"result=not_running\nstate=lost\nreaped=1\n")):
-            res = M._tool_job_kill("100", "job-1a2b3c4d-abcd")
+            res = M._tool_job_kill("test-host", "job-1a2b3c4d-abcd")
         self.assertEqual(res["state"], "lost")
         self.assertTrue(res["reaped"])
         self.assertIn("回收", res["hint"])
 
     def test_job_status_merges_state_and_offset_slice(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         state = b"state=running\ncode=\npid=9\nstarted=100\nnow=130\nout_bytes=10\ncommand=echo hi\n"
         sftp = _FakeSftpRead(b"0123456789")
         with mock.patch.object(M, "run_command", self._run_with(state)), mock.patch.object(M, "_sftp_of", lambda *a, **k: sftp):
-            res = M._tool_job_status("100", "job-1a2b3c4d-abcd", offset=4, max_bytes=3)
+            res = M._tool_job_status("test-host", "job-1a2b3c4d-abcd", offset=4, max_bytes=3)
         self.assertEqual(res["state"], "running")
         self.assertEqual(res["text"], "456")
         self.assertEqual(res["offset_next"], 7)
@@ -721,7 +721,7 @@ class DetachWiring(unittest.TestCase):
         self.assertEqual(res["elapsed_s"], 30)
         self.assertTrue(res["truncated"])
         with mock.patch.object(M, "run_command", self._run_with(state)), mock.patch.object(M, "_sftp_of", lambda *a, **k: sftp):
-            tail = M._tool_job_status("100", "job-1a2b3c4d-abcd", max_bytes=4)
+            tail = M._tool_job_status("test-host", "job-1a2b3c4d-abcd", max_bytes=4)
         self.assertEqual(tail["text"], "6789")
         self.assertEqual(tail["offset_next"], 10)
         self.assertFalse(tail["truncated"])
@@ -731,27 +731,27 @@ class ResponseEnvelope(unittest.TestCase):
     """响应信封（2026-11-28）：不回显 command；空值与默认值字段不出现；brief 模式保留。"""
 
     def test_exec_response_has_no_command_echo(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", fake_run(0)):
-            res = M.execute("100", "uptime")
+            res = M.execute("test-host", "uptime")
         self.assertNotIn("command", res, "调用方刚发过的命令不该回显")
         self.assertNotIn("stdout", res, "空 stdout 只靠 exit_code/stderr 表达")
         self.assertEqual(res["exit_code"], 2)
         self.assertIn("stderr", res)
 
     def test_default_valued_fields_are_omitted(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", fake_run(0)):
-            res = M.execute("100", "uptime")
+            res = M.execute("test-host", "uptime")
         for key in ("truncated", "timed_out", "output", "read_full", "cwd_after", "elevated", "forced_rule"):
             self.assertNotIn(key, res)
         self.assertIn("cwd_before", res)
 
     def test_medium_output_is_fully_inlined(self):
         """12KB 落在 16KB 全量阈值内：整条给，不出 truncated/output/read_full。"""
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", fake_run(600)):
-            res = M.execute("100", "make -j8")
+            res = M.execute("test-host", "make -j8")
         self.assertIn("stdout", res)
         self.assertNotIn("truncated", res)
         self.assertNotIn("read_full", res)
@@ -759,9 +759,9 @@ class ResponseEnvelope(unittest.TestCase):
         self.assertNotIn("省略", res["stdout"])
 
     def test_truncated_response_keeps_stats_and_read_full(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", fake_run(5000)):
-            res = M.execute("100", "make -j8")
+            res = M.execute("test-host", "make -j8")
         self.assertTrue(res["truncated"])
         self.assertIn("output", res, "截断时字节/行数统计才不可推导，必须给")
         self.assertIn("read_full", res)
@@ -773,7 +773,7 @@ class ResponseEnvelope(unittest.TestCase):
         self.assertNotIn("command", res)
 
     def test_list_hosts_brief_drops_big_blocks(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         full = M._tool_list_hosts()
         brief = M._tool_list_hosts(brief=True)
         self.assertIn("limits", full["hosts"][0])
@@ -914,72 +914,72 @@ class TransferWiring(unittest.TestCase):
 
     def test_unguarded_host_is_not_target_checked(self):
         """没点名的非 root 主机不查目标 —— 与 exec 的语义一致，不能只给传输加严。"""
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpStub()
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "_remote_md5", return_value=hashlib.md5(self.src.read_bytes()).hexdigest()):
-            r = M._tool_put_file("100", str(self.src), "/home/testuser/.ssh/authorized_keys", overwrite=True)
+            r = M._tool_put_file("test-host", str(self.src), "/home/testuser/.ssh/authorized_keys", overwrite=True)
         self.assertTrue(r["verified"], str(r))
 
     def test_elevate_not_configured(self):
-        write_hosts({"100": {k: v for k, v in self.CRED.items() if k != "elevate"}})
-        r = M._tool_put_file("100", str(self.src), "/tmp/x", elevate=True)
+        write_hosts({"test-host": {k: v for k, v in self.CRED.items() if k != "elevate"}})
+        r = M._tool_put_file("test-host", str(self.src), "/tmp/x", elevate=True)
         self.assertEqual(r["reason"], "elevate_not_configured")
 
     def test_missing_local_file_is_reported(self):
-        write_hosts({"100": dict(self.CRED)})
-        r = M._tool_put_file("100", str(self.tmp / "nope.txt"), "/tmp/x")
+        write_hosts({"test-host": dict(self.CRED)})
+        r = M._tool_put_file("test-host", str(self.tmp / "nope.txt"), "/tmp/x")
         self.assertTrue(r["blocked"])
         self.assertEqual(r["reason"], "local_missing")
 
     def test_too_large_refuses_without_connecting(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         big = self.tmp / "big.bin"
         big.write_bytes(b"0" * 4096)
         guard = M.GUARD.get()
         with mock.patch.object(guard, "max_transfer_bytes", 1024):
             opened = []
             with mock.patch.object(M, "_sftp_of", side_effect=lambda *a: opened.append(1)):
-                r = M._tool_put_file("100", str(big), "/tmp/x")
+                r = M._tool_put_file("test-host", str(big), "/tmp/x")
         self.assertEqual(r["reason"], "too_large")
         self.assertEqual(opened, [])
 
     def test_remote_exists_is_a_separate_gate_from_force(self):
         """force 只越清单，不能顺手把覆盖保护也越掉 —— 这是「挡手滑」的落点。"""
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpStub({"/tmp/that.txt": bytearray(b"old")})
         with mock.patch.object(M, "_sftp_of", return_value=stub):
-            r = M._tool_put_file("100", str(self.src), "/tmp/that.txt", force=True)
+            r = M._tool_put_file("test-host", str(self.src), "/tmp/that.txt", force=True)
         self.assertTrue(r.get("blocked"))
         self.assertEqual(r["reason"], "remote_exists")
         self.assertEqual(bytes(stub.files["/tmp/that.txt"]), b"old", "一个字节都不该写出去")
 
     def test_md5_mismatch_keeps_part_and_does_not_rename(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpStub()
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "_remote_md5", return_value="0" * 32):
-            r = M._tool_put_file("100", str(self.src), "/tmp/new.txt")
+            r = M._tool_put_file("test-host", str(self.src), "/tmp/new.txt")
         self.assertFalse(r["verified"])
         self.assertEqual(stub.renamed, [], "md5 不符绝不能 rename 到位")
         self.assertIn("part 已保留", r.get("hint", ""), r.get("hint"))
 
     def test_successful_put_renames_and_audits(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpStub()
         md5 = hashlib.md5(self.src.read_bytes()).hexdigest()
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "_remote_md5", return_value=md5):
-            r = M._tool_put_file("100", str(self.src), "/tmp/ok.txt")
+            r = M._tool_put_file("test-host", str(self.src), "/tmp/ok.txt")
         self.assertTrue(r["verified"], str(r))
         self.assertEqual(bytes(stub.files["/tmp/ok.txt"]), self.src.read_bytes())
-        rec = [x for x in M.audit_tail("100", 20) if x.get("event") == "transferred"]
+        rec = [x for x in M.audit_tail("test-host", 20) if x.get("event") == "transferred"]
         self.assertTrue(rec, "成功的传输要进审计")
         self.assertEqual(rec[0]["md5"], md5)  # audit_tail 是倒序，[0] 才是本次
 
     def test_restart_clears_the_staging_part_for_elevated_put(self):
         """elevate 的 part 名与非提权不同：restart 必须删解析后的那个，否则旧暂存被静默复用。"""
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         staging = f"/home/testuser/{M.STAGING_DIRNAME}/t.txt{M.X.PART_SUFFIX}"
         stub = SftpStub({staging: bytearray(b"\xff" * (3 * 1048576))})
 
@@ -993,7 +993,7 @@ class TransferWiring(unittest.TestCase):
 
         with mock.patch.object(M, "_sftp_of", return_value=stub), mock.patch.object(M, "run_command", ok_run), \
              mock.patch.object(M, "_remote_md5", return_value=hashlib.md5(self.src.read_bytes()).hexdigest()):
-            r = M._tool_put_file("100", str(self.src), "/root/t.txt", elevate=True, restart=True, overwrite=True)
+            r = M._tool_put_file("test-host", str(self.src), "/root/t.txt", elevate=True, restart=True, overwrite=True)
         self.assertTrue(r["verified"], str(r))
         self.assertEqual(r["resumed_from"], 0, "旧暂存不能被当成已传部分")
         # 旧暂存是 3MB 的 0xff，restart 后 part 里必须只剩本次源文件那么多个字节
@@ -1004,26 +1004,26 @@ class TransferWiring(unittest.TestCase):
         self.assertIn("/root/t.txt", seen[0][0])
 
     def test_get_lands_in_configured_dir_and_verifies(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         payload = "远端内容".encode("utf-8")
         stub = SftpStub({"/tmp/src.bin": bytearray(payload)})
         md5 = hashlib.md5(payload).hexdigest()
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "_remote_md5", return_value=md5):
-            r = M._tool_get_file("100", "/tmp/src.bin")
+            r = M._tool_get_file("test-host", "/tmp/src.bin")
         self.assertTrue(r["verified"], str(r))
         self.assertEqual(Path(r["xfer_dir"]), self.tmp / "dl")
         self.assertEqual((self.tmp / "dl" / "src.bin").read_bytes(), payload)
         self.assertFalse(list((self.tmp / "dl").glob("*part*")), "成功后不留 part")
 
     def test_get_refuses_existing_local_without_overwrite(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         dst_dir = self.tmp / "dl"
         dst_dir.mkdir(parents=True, exist_ok=True)
         (dst_dir / "dup.bin").write_bytes("本机原有".encode("utf-8"))
         stub = SftpStub({"/tmp/dup.bin": bytearray("远端新内容".encode("utf-8"))})
         with mock.patch.object(M, "_sftp_of", return_value=stub):
-            r = M._tool_get_file("100", "/tmp/dup.bin")
+            r = M._tool_get_file("test-host", "/tmp/dup.bin")
         self.assertEqual(r["reason"], "local_exists")
         self.assertEqual((dst_dir / "dup.bin").read_bytes(), "本机原有".encode("utf-8"), "没同意覆盖就不能动本机文件")
 
@@ -1178,7 +1178,7 @@ class BackupWiring(unittest.TestCase):
     """敏感文件写前备份：成功时留路径，失败时拒绝执行原命令。"""
 
     def setUp(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
 
     @staticmethod
     def _fake_run(fail_backup: bool = False):
@@ -1198,37 +1198,37 @@ class BackupWiring(unittest.TestCase):
     def test_exec_backs_up_before_sensitive_write(self):
         calls, run = self._fake_run()
         with mock.patch.object(M, "run_command", run):
-            res = M.execute("100", "echo x > /root/.ssh/authorized_keys")
+            res = M.execute("test-host", "echo x > /root/.ssh/authorized_keys")
         self.assertEqual(res["exit_code"], 0)
         self.assertTrue(res["backup"].startswith("~/.sshmarshal-backups/"))
         self.assertEqual(len(calls), 2)
         self.assertIn("mkdir -p", calls[0]["command"])
         self.assertIn("cp -a --", calls[0]["command"])
         self.assertEqual(calls[1]["command"], "echo x > /root/.ssh/authorized_keys")
-        backups = [r for r in M.audit_tail("100", 30) if r.get("event") == "backup"]
+        backups = [r for r in M.audit_tail("test-host", 30) if r.get("event") == "backup"]
         self.assertTrue(backups)
         self.assertEqual(backups[0]["backup"], res["backup"])
 
     def test_exec_backup_failure_blocks_the_command(self):
         calls, run = self._fake_run(fail_backup=True)
         with mock.patch.object(M, "run_command", run):
-            res = M.execute("100", "echo x > /root/.ssh/authorized_keys")
+            res = M.execute("test-host", "echo x > /root/.ssh/authorized_keys")
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "backup_failed")
         self.assertEqual(len(calls), 1, "备份失败后不能再执行原命令")
-        failed = [r for r in M.audit_tail("100", 30) if r.get("event") == "backup_failed"]
+        failed = [r for r in M.audit_tail("test-host", 30) if r.get("event") == "backup_failed"]
         self.assertTrue(failed)
 
     def test_read_only_sensitive_access_does_not_backup(self):
         calls, run = self._fake_run()
         with mock.patch.object(M, "run_command", run):
-            res = M.execute("100", "cp /etc/ssh/sshd_config /tmp/backup")
+            res = M.execute("test-host", "cp /etc/ssh/sshd_config /tmp/backup")
         self.assertNotIn("backup", res)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["command"], "cp /etc/ssh/sshd_config /tmp/backup")
 
     def test_put_backs_up_existing_sensitive_target(self):
-        write_hosts({"100": dict(TransferWiring.CRED)})
+        write_hosts({"test-host": dict(TransferWiring.CRED)})
         stub = SftpStub({"/root/.ssh/authorized_keys": bytearray(b"old")})
         calls, run = self._fake_run()
         md5 = hashlib.md5(b"hello" * 4).hexdigest()
@@ -1238,22 +1238,22 @@ class BackupWiring(unittest.TestCase):
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "run_command", run), \
              mock.patch.object(M, "_remote_md5", return_value=md5):
-            r = M._tool_put_file("100", str(src), "/root/.ssh/authorized_keys", overwrite=True)
+            r = M._tool_put_file("test-host", str(src), "/root/.ssh/authorized_keys", overwrite=True)
         self.assertTrue(r.get("verified"), str(r))
         self.assertTrue(r["backup"].startswith("~/.sshmarshal-backups/"))
         self.assertTrue(any("cp -a --" in c["command"] for c in calls), "覆盖前必须先备份旧文件")
-        backups = [x for x in M.audit_tail("100", 40) if x.get("event") == "backup"]
+        backups = [x for x in M.audit_tail("test-host", 40) if x.get("event") == "backup"]
         self.assertTrue(backups)
 
     def test_put_backup_failure_does_not_overwrite(self):
-        write_hosts({"100": dict(TransferWiring.CRED)})
+        write_hosts({"test-host": dict(TransferWiring.CRED)})
         stub = SftpStub({"/root/.ssh/authorized_keys": bytearray(b"old")})
         calls, run = self._fake_run(fail_backup=True)
         tmp = Path(tempfile.mkdtemp(prefix="backup-put-"))
         src = tmp / "a.txt"
         src.write_bytes(b"hello" * 4)
         with mock.patch.object(M, "_sftp_of", return_value=stub), mock.patch.object(M, "run_command", run):
-            r = M._tool_put_file("100", str(src), "/root/.ssh/authorized_keys", overwrite=True)
+            r = M._tool_put_file("test-host", str(src), "/root/.ssh/authorized_keys", overwrite=True)
         self.assertTrue(r.get("blocked"))
         self.assertEqual(r.get("reason"), "backup_failed")
         self.assertEqual(stub.files["/root/.ssh/authorized_keys"], bytearray(b"old"), "原文件不能被覆盖")
@@ -1312,7 +1312,7 @@ class ShellInit(unittest.TestCase):
         self.assertLess(body.index("/opt/env.sh"), body.index("make"))
 
     def test_exec_passes_login_shell_to_run_command(self):
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         seen = {}
 
         def spy(cred, pin, command, cwd, idle_s, max_s, spill, elevate=False, login_shell=False, shell_init=False):
@@ -1324,7 +1324,7 @@ class ShellInit(unittest.TestCase):
                                output_id=spill.run_id, stats=spill.stats())
 
         with mock.patch.object(M, "run_command", spy):
-            M.execute("100", "python -V", login_shell=True)
+            M.execute("test-host", "python -V", login_shell=True)
         self.assertTrue(seen["login_shell"])
         self.assertTrue(seen["shell_init"], "exec 路径要启用凭据里的 shell_init")
         self.assertEqual(seen["command"], "python -V", "包装在 run_command 里做，别改调用方看到的命令")
@@ -1339,9 +1339,9 @@ class ShellInit(unittest.TestCase):
             return M.RunResult(exit_code=0, stdout="", stderr="", truncated=False, timed_out=None,
                                output_id=spill.run_id, stats=spill.stats())
 
-        write_hosts({"100": dict(PINNED)})
+        write_hosts({"test-host": dict(PINNED)})
         with mock.patch.object(M, "run_command", spy):
-            M.execute("100", "rm /root/.ssh/authorized_keys")  # 触发写前备份
+            M.execute("test-host", "rm /root/.ssh/authorized_keys")  # 触发写前备份
         self.assertEqual(len(calls), 2, "备份一次 + 原命令一次")
         self.assertFalse(calls[0], "备份命令不该 source shell_init")
 
@@ -1397,11 +1397,11 @@ class TreeTransfer(unittest.TestCase):
         return fake
 
     def test_put_tree_transfers_files_and_creates_empty_dir(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpStub()
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "_remote_md5", side_effect=self._md5_from_stub(stub)):
-            r = M._tool_put_file("100", str(self.src), "/srv/dst", recursive=True)
+            r = M._tool_put_file("test-host", str(self.src), "/srv/dst", recursive=True)
         self.assertTrue(r["verified"], str(r))
         self.assertEqual(r["files"], 2)
         self.assertEqual(bytes(stub.files["/srv/dst/a.txt"]), b"aaa")
@@ -1413,12 +1413,12 @@ class TreeTransfer(unittest.TestCase):
             self.assertNotIn("/srv/dst/linkdir/b.txt", stub.files)
 
     def test_put_tree_requires_directory_and_rejects_elevate(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         single = self.tmp / "one.txt"
         single.write_bytes(b"x")
-        self.assertEqual(M._tool_put_file("100", str(single), "/srv/dst", recursive=True)["reason"], "local_not_dir")
+        self.assertEqual(M._tool_put_file("test-host", str(single), "/srv/dst", recursive=True)["reason"], "local_not_dir")
         self.assertEqual(
-            M._tool_put_file("100", str(self.src), "/srv/dst", recursive=True, elevate=True)["reason"],
+            M._tool_put_file("test-host", str(self.src), "/srv/dst", recursive=True, elevate=True)["reason"],
             "elevate_recursive_unsupported",
         )
 
@@ -1435,7 +1435,7 @@ class TreeTransfer(unittest.TestCase):
 
     def test_put_tree_backs_up_sensitive_target_before_overwrite(self):
         """未点名的主机不拦敏感目标，但覆盖前仍要备份（与单文件 put 对齐）。"""
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         (self.src / "authorized_keys").write_bytes(b"newkey")
         stub = SftpStub({"/srv/dst/authorized_keys": bytearray(b"oldkey")})
         calls = []
@@ -1449,22 +1449,22 @@ class TreeTransfer(unittest.TestCase):
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "run_command", run), \
              mock.patch.object(M, "_remote_md5", side_effect=self._md5_from_stub(stub)):
-            r = M._tool_put_file("100", str(self.src), "/srv/dst", recursive=True, overwrite=True)
+            r = M._tool_put_file("test-host", str(self.src), "/srv/dst", recursive=True, overwrite=True)
         self.assertTrue(r["verified"], str(r))
         self.assertTrue(any("cp -a --" in c for c in calls), "覆盖前必须备份旧内容")
         self.assertTrue(r.get("backups"))
         self.assertEqual(bytes(stub.files["/srv/dst/authorized_keys"]), b"newkey")
 
     def test_put_tree_respects_file_count_limit(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         with mock.patch.object(M.GUARD.get(), "xfer_max_files", 1), \
              mock.patch.object(M, "_sftp_of", return_value=SftpStub()):
-            r = M._tool_put_file("100", str(self.src), "/srv/dst", recursive=True)
+            r = M._tool_put_file("test-host", str(self.src), "/srv/dst", recursive=True)
         self.assertFalse(r["verified"])
         self.assertEqual(r["reason"], "too_many_files")
 
     def test_get_tree_pulls_files_and_skips_symlinks(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpTreeStub(
             files={
                 "/remote/a.txt": bytearray(b"aaa"),
@@ -1483,7 +1483,7 @@ class TreeTransfer(unittest.TestCase):
         dest = self.tmp / "dst"
         with mock.patch.object(M, "_sftp_of", return_value=stub), \
              mock.patch.object(M, "_remote_md5", side_effect=self._md5_from_stub(stub)):
-            r = M._tool_get_file("100", "/remote", str(dest), recursive=True)
+            r = M._tool_get_file("test-host", "/remote", str(dest), recursive=True)
         self.assertTrue(r["verified"], str(r))
         self.assertEqual(r["files"], 2)
         self.assertEqual((dest / "a.txt").read_bytes(), b"aaa")
@@ -1492,10 +1492,10 @@ class TreeTransfer(unittest.TestCase):
         self.assertEqual(r["skipped_symlink_count"], 2, "软链与 FIFO 都不搬")
 
     def test_get_tree_refuses_when_remote_is_not_a_directory(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         stub = SftpTreeStub(files={"/remote/a.txt": bytearray(b"aaa")})
         with mock.patch.object(M, "_sftp_of", return_value=stub):
-            r = M._tool_get_file("100", "/remote/a.txt", str(self.tmp / "dst"), recursive=True)
+            r = M._tool_get_file("test-host", "/remote/a.txt", str(self.tmp / "dst"), recursive=True)
         self.assertFalse(r["verified"])
         self.assertEqual(r["reason"], "remote_not_dir")
 
@@ -1504,41 +1504,41 @@ class HostCapabilities(unittest.TestCase):
     """P2-1 的三个能力位：disabled 建连前拒、critical 恒查清单、xfer=false 禁传。"""
 
     def test_disabled_host_is_refused_before_connecting(self):
-        write_hosts({"100": {**PINNED, "disabled": True}})
-        res = M.execute("100", "hostname")
+        write_hosts({"test-host": {**PINNED, "disabled": True}})
+        res = M.execute("test-host", "hostname")
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "host_disabled")
-        self.assertFalse(M.POOL.connected("100"))
+        self.assertFalse(M.POOL.connected("test-host"))
 
     def test_critical_host_is_guarded_even_if_not_in_guarded_hosts(self):
-        """用例自己的 policy 只点了 guarded-user；100 靠 critical 字段也必须查。"""
-        write_hosts({"100": {**PINNED, "critical": True}})
-        res = M.execute("100", "mkfs.ext4 /dev/sda1")
+        """用例自己的 policy 只点了 guarded-user；测试机靠 critical 字段也必须查。"""
+        write_hosts({"test-host": {**PINNED, "critical": True}})
+        res = M.execute("test-host", "mkfs.ext4 /dev/sda1")
         self.assertTrue(res["blocked"])
         self.assertEqual(res["reason"], "killlisted")
         data = M._tool_list_hosts()
-        entry = next(h for h in data["hosts"] if h["alias"] == "100")
+        entry = next(h for h in data["hosts"] if h["alias"] == "test-host")
         self.assertEqual((entry["guard"], entry["guard_reason"]), ("killlist", "critical 标记"))
         self.assertTrue(entry["critical"])
 
     def test_critical_host_can_be_forced(self):
-        write_hosts({"100": {**PINNED, "critical": True}})
+        write_hosts({"test-host": {**PINNED, "critical": True}})
         with mock.patch.object(M, "run_command", fake_run(0)):
-            res = M.execute("100", "mkfs.ext4 /dev/sda1", force=True)
+            res = M.execute("test-host", "mkfs.ext4 /dev/sda1", force=True)
         self.assertEqual(res["forced_rule"], "deny:mkfs*")
 
     def test_xfer_false_blocks_both_directions(self):
-        write_hosts({"100": {**PINNED, "xfer": False}})
+        write_hosts({"test-host": {**PINNED, "xfer": False}})
         src = Path(tempfile.mkdtemp(prefix="cap-put-")) / "a.txt"
         src.write_bytes(b"x")
-        put = M._tool_put_file("100", str(src), "/tmp/x")
+        put = M._tool_put_file("test-host", str(src), "/tmp/x")
         self.assertEqual((put["blocked"], put["reason"]), (True, "xfer_disabled"))
-        get = M._tool_get_file("100", "/tmp/x", str(src) + ".out")
+        get = M._tool_get_file("test-host", "/tmp/x", str(src) + ".out")
         self.assertEqual((get["blocked"], get["reason"]), (True, "xfer_disabled"))
 
     def test_flags_default_to_old_behavior(self):
-        write_hosts({"100": dict(PINNED)})
-        entry = M.HOSTS.get()["100"]
+        write_hosts({"test-host": dict(PINNED)})
+        entry = M.HOSTS.get()["test-host"]
         self.assertFalse(entry.disabled)
         self.assertFalse(entry.critical)
         self.assertTrue(entry.xfer)
@@ -1551,7 +1551,7 @@ class ToolCoverage(unittest.TestCase):
             "hostKey": WRONG_FP}
 
     def test_hosts_gui_status_does_not_launch(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         with mock.patch.object(M.H, "web_ui_running", return_value={"running": False}) as running, \
              mock.patch.object(M.H, "launch_web_ui") as launch:
             res = M._tool_hosts_gui("status")
@@ -1564,24 +1564,24 @@ class ToolCoverage(unittest.TestCase):
         self.assertFalse(M._tool_hosts_gui("bogus")["ok"])
 
     def test_xfer_stat_returns_metadata(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         with mock.patch.object(M, "_sftp_of", return_value=SftpStub({"/tmp/a.txt": b"12345"})):
-            res = M._tool_xfer_stat("100", "/tmp/a.txt")
+            res = M._tool_xfer_stat("test-host", "/tmp/a.txt")
         self.assertTrue(res["exists"])
         self.assertEqual((res["size"], res["mode"]), (5, oct(0o100644)))
 
     def test_xfer_stat_missing_path(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         with mock.patch.object(M, "_sftp_of", return_value=SftpStub()):
-            res = M._tool_xfer_stat("100", "/tmp/nope")
+            res = M._tool_xfer_stat("test-host", "/tmp/nope")
         self.assertFalse(res["exists"])
 
     def test_job_list_parses_rows(self):
-        write_hosts({"100": dict(self.CRED)})
+        write_hosts({"test-host": dict(self.CRED)})
         fake = M.RunResult(exit_code=0, stdout="job-1a2b3c4d-abcd|exited|0|1791973983\n",
                            stderr="", truncated=False, timed_out=None)
         with mock.patch.object(M, "run_command", return_value=fake):
-            res = M._tool_job_list("100")
+            res = M._tool_job_list("test-host")
         self.assertEqual(res["count"], 1)
         self.assertEqual((res["jobs"][0]["job_id"], res["jobs"][0]["state"]), ("job-1a2b3c4d-abcd", "exited"))
 

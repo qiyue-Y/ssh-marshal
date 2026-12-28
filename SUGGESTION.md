@@ -38,7 +38,7 @@
 - **预期收益**：`/proc` 这类 `st_size=0` 的可读文件一次拿到；失败时的信息从"md5 不符"变成直接说清原因。（FIFO 未测：两条路径都可能要等写者，先不承诺）
 - **代价与风险**：长度未知就失去了"按 size 判完整"的参照，**续传语义需要另定**——建议对 `size<=0` 一律不续传、整篇重读，避免把"上次读到 0 字节"当成有效续传点。改动集中在 `pull`，不影响 `push`。
 - **涉及文件**：`ssh_xfer.py:132`（stat）、`ssh_xfer.py:84`（写循环）、`ssh_xfer.py:160-164`（`_remote_size`）；调用侧 `ssh_marshal.py:1005-1014`（提权暂存）、`ssh_marshal.py:1039-1044`（md5 比对）。
-- **实测支撑**：**已真机复现**。`get_file(host="100", remote="/proc/cpuinfo")` 返回 `bytes:0`、`chunks:0`、`md5_local:d41d8cd9…`（即空文件的 MD5）、`md5_remote:b162153b…`、`md5_match:false`。
+- **实测支撑**：**已真机复现**。`get_file(host="<测试机>", remote="/proc/cpuinfo")` 返回 `bytes:0`、`chunks:0`、`md5_local:d41d8cd9…`（即空文件的 MD5）、`md5_remote:b162153b…`、`md5_match:false`。
 - **顺带撞出的第二个问题**：失败时给的 hint 是「md5 不符，part 已保留：重调同一参数从缺口续传」——但这里**没有缺口可续**，重调只会再来一次 0 字节。对这类文件，续传提示本身就是误导，应改说"该远端路径无固定大小，建议直接执行 `cat`（或走 elevate 路径）"。
 
 ### 2026-10-11 · M2 `detach` / `job_log` 接口草案（参考实现已逐行核过，可直接照抄形状）
@@ -87,14 +87,14 @@
 
 ### 2026-10-11 · 缺判活原语，导致 Agent 手写轮询时踩到 `kill -0` 的权限假阴性
 
-**按方案 A 落地（2026-10-14）**：不新增工具，README 新增「判活」一节把规矩写死（跨用户判活带 elevate、`pgrep -x` 取 PID 且与 kill 分两条、长任务改 detach 轮询）。detach 也吃掉了本条的长任务那半边。
+**按方案 A 落地（2026-10-14）**：不新增工具，文档新增「判活」一节把规矩写死（跨用户判活带 elevate、`pgrep -x` 取 PID 且与 kill 分两条、长任务改 detach 轮询；该节现位于 `AGENTS.md`）。detach 也吃掉了本条的长任务那半边。
 
 - **现状与痛点**：工具没有"等进程结束/等文件出现"的语义，Agent 只能自己拼 shell。实测两个坑：① 用普通用户执行 `kill -0 <root 的 PID>` 判活返回 **EPERM**，看起来像"进程已退出"，据此误判了一次 apt 已结束（其实还在下载并持有 dpkg 锁）；② `pgrep -f '<模式>'` 会匹配到**承载这条 pgrep 自己的 `bash -c` 命令行**，导致轮询循环永不退出并虚报存活。
-- **建议做法**：给 `exec` 加 `wait_pid=<pid>` / `wait_file=<path>` 语义（内部用 `/proc` 判活并按 `idle_timeout` 心跳输出），或在 README「判活」一节写死：跨用户判活必须带 `elevate`，且 `pgrep -f` 的模式不得与自身命令行重合。
+- **建议做法**：给 `exec` 加 `wait_pid=<pid>` / `wait_file=<path>` 语义（内部用 `/proc` 判活并按 `idle_timeout` 心跳输出），或在文档「判活」一节写死：跨用户判活必须带 `elevate`，且 `pgrep -f` 的模式不得与自身命令行重合。
 - **预期收益**：消掉两类静默误判——这两类都不是报错，是**返回了错误的结论**，比报错更贵。
 - **代价与风险**：`wait_*` 若做成阻塞调用会重新撞上 60 秒上限，必须做成"查一次就返回"的非阻塞探针。
-- **涉及文件**：`ssh_marshal.py:648` 附近；文档 `README.md:147`。
-- **实测支撑**：有（两条都在 100 上复现过）。
+- **涉及文件**：`ssh_marshal.py:648` 附近；文档 `AGENTS.md`「判活」一节。
+- **实测支撑**：有（两条都在测试机上复现过）。
 
 ### 2026-10-11 · `list_hosts` 没有精简模式，`exec` 原样回显整条命令
 
@@ -113,7 +113,7 @@
 
 **已实现（2026-10-14）**：README 提权一节写明 `auth` 与 `elevate_password_from` 是两个独立字段，key 登录下后者照常有效（口令只喂 `sudo -S` 的 stdin）。
 
-- **现状与痛点**：100 改仅密钥登录后，`auth` 变成 `"key"`，但 `elevate` 仍靠登录口令工作（实测 `ran_as: root` 正常）。`list_hosts` 里 `elevate_password_from: "password"` 字面上像"仍用密码认证"，容易让人误判凭据配置没改过来——本次就因此多绕了一轮排查。
+- **现状与痛点**：测试机改成仅密钥登录后，`auth` 变成 `"key"`，但 `elevate` 仍靠登录口令工作（实测 `ran_as: root` 正常）。`list_hosts` 里 `elevate_password_from: "password"` 字面上像"仍用密码认证"，容易让人误判凭据配置没改过来——本次就因此多绕了一轮排查。
 - **建议做法**：在 README 或 `list_hosts` 输出里把两者区分清楚：登录认证方式（`auth`）与提权口令来源（`elevate_password_from`）是两个独立字段，后者在前者为 `key` 时依旧有效，因为口令只喂给 `sudo -S` 的 channel stdin。
 - **预期收益**：减少把"仍能提权"误读成"密码登录还开着"的判断。
 - **代价与风险**：无。顺带一条外部对照支持这个设计：`bvisible/mcp-ssh-manager` 的 `ssh_execute_sudo` 把 `password` 做成**工具入参**，也就是提权口令会流经模型上下文；`ssh-marshal` 用服务端 stdin 注入而不进命令行/history/审计的形状更好，值得在文档里明确点出这个差别。
