@@ -43,7 +43,7 @@
 
 ### 2026-10-11 · M2 `detach` / `job_log` 接口草案（参考实现已逐行核过，可直接照抄形状）
 
-**已实现（2026-10-14，ab160ef）**：`exec(detach=true)` + `job_status`（状态与增量输出合并、offset/offset_next 游标）+ `job_kill` + `job_list`；状态存远端 `~/.sshmarshal-jobs/`；按本草案的取舍落地——status/output 合并成一个、本地二级缓存不做、elevate 的 detach 不做、out 合并流。真机：75 秒任务跨过 60 秒客户端上限正常取回。失联任务的回收：`job_kill` 对 `lost` 补写 killed 标记（见 README「后台任务」）。
+**已实现（2026-10-14，ab160ef）**：`exec(detach=true)` + `job_status`（状态与增量输出合并、offset/offset_next 游标）+ `job_kill` + `job_list`；状态存远端 `~/.sshmarshal-jobs/`；按本草案的取舍落地——status/output 合并成一个、本地二级缓存不做、elevate 的 detach 不做、out 合并流。真机：75 秒任务跨过 60 秒客户端上限正常取回。失联任务的回收：`job_kill` 对 `lost` 补写 killed 标记（见 AGENTS.md「后台任务内部细节」）。
 
 下面「`max_duration` 放开后仍不够」那条的落地稿。参考对象是 `classfang/ssh-mcp-server` 的 job 实现，我把它源码读完了，**下列细节都在代码里核实存在，不是文档转述**：`src/utils/remote-jobs.ts:7-22`（目录布局）、`:40-47`（存活状态机与 PID 复用防护）、`:50-60`（wrapper 与原子写 exit）、`src/tools/jobs.ts:43/66/100/118`（四个 `registerTool`）。
 
@@ -111,7 +111,7 @@
 
 ### 2026-10-11 · 凭据从 password 切到 key 后，`elevate_password_from: "password"` 的语义要写明
 
-**已实现（2026-10-14）**：README 提权一节写明 `auth` 与 `elevate_password_from` 是两个独立字段，key 登录下后者照常有效（口令只喂 `sudo -S` 的 stdin）。
+**已实现（2026-10-14）**：AGENTS.md 提权实现细节写明 `auth` 与 `elevate_password_from` 是两个独立字段，key 登录下后者照常有效（口令只喂 `sudo -S` 的 stdin）。
 
 - **现状与痛点**：测试机改成仅密钥登录后，`auth` 变成 `"key"`，但 `elevate` 仍靠登录口令工作（实测 `ran_as: root` 正常）。`list_hosts` 里 `elevate_password_from: "password"` 字面上像"仍用密码认证"，容易让人误判凭据配置没改过来——本次就因此多绕了一轮排查。
 - **建议做法**：在 README 或 `list_hosts` 输出里把两者区分清楚：登录认证方式（`auth`）与提权口令来源（`elevate_password_from`）是两个独立字段，后者在前者为 `key` 时依旧有效，因为口令只喂给 `sudo -S` 的 channel stdin。

@@ -2,6 +2,17 @@
 
 给接手这个仓库的 Agent 看的。两条红线 + 一个固定流程。
 
+## 文档地图
+
+| 文件 | 内容 |
+|---|---|
+| `README.md` | 定位、快速开始、配置说明、安全边界 |
+| `AGENTS.md` | 给 Agent 的操作手册与参考细节（本文件） |
+| `DESIGN.md` | 设计取舍（安全模型、并发、环境初始化） |
+| `ISSUES.md` | 已知缺陷与实测边界 |
+| `SUGGESTION.md` | 可改可不改的优化建议 |
+| `todo.md` | 任务清单与验收标准 |
+
 ## 红线
 
 1. **不读写凭据文件**：`ssh_marshal_hosts.json`、`hostkeys.json` 以及它们的备份，只有用户本人能改。不要用文件工具打开、编辑、复制它们。
@@ -104,6 +115,7 @@ uv run --quiet smoke_stdio.py    # stdio 冒烟：拉起服务、initialize / to
 - **路径归一**：`//`、`/./`、尾部斜杠、`/*` 折叠回规范形态；`rm` 那条按归一后的**路径深度 ≤1** 判，所以 `rm -rf /*` 和 `rm -rf /` 同一命中，而 `rm -rf /tmp/build` 不受影响。
 - **权限位等价**：数字 token 按整数值比，`chmod 0777 /` 等于 `chmod 777 /`。
 - **引号外的 `;` `|` `&` 补空格再切段**：`uptime;rm -rf /` 是两条命令，不分段就只能看见 `uptime`。`2>&1` / `&>` 里的 `&` 不算分隔符。
+- 引号内的 `>` `<` 已排除；`grep a>b`（未加引号）里的 `>` 仍会被当成写重定向看一眼，只撞上敏感文件名单才拦。
 
 命中时返回 `{blocked: true, reason: "killlisted", rule, hint}`，hint 会说明带 `force=true` + `force_reason` 重发。执行过的 force 命令在审计里记 `rule: "forced"` 和 `force_reason`（最多 500 字）。
 
@@ -118,11 +130,78 @@ uv run --quiet smoke_stdio.py    # stdio 冒烟：拉起服务、initialize / to
 - 副作用：关掉 stdin 意味着**提权命令自己读不到标准输入**（`sh -c 'read x'` 这类会立刻拿到 EOF）。有 NOPASSWD 时多喂的那行口令会落到命令自己的 stdin。远端需装 `sudo` 且该用户在 sudoers 里。
 - 不开 PTY：`sudo su`、`sudo -i`、`su -` 这些要交互终端读口令的形态一律失败（`sudo: A terminal is required to authenticate`，退出码 1）。
 - `auth`（登录认证方式）与 `elevate_password_from`（提权口令来源）是**两个独立字段**：主机改成仅密钥登录后 `auth` 变 `"key"`，而 `elevate_password_from` 仍可以是 `"password"` —— 口令只喂给 `sudo -S` 的 channel stdin，与怎么登录无关（真机实测：key 登录下提权照常 `ran_as: root`）。
+- 凭据字段：`elevate: true` 是能力位，没打开时 `elevate=true` 直接返回 `elevate_not_configured`；`elevate_password` 留空即复用登录口令（`password`，Ubuntu 这类机器通常什么都不用填）；`elevate_user` 提权目标，默认 `root`。
+- 提权命令一律查 killlist（无视 `guarded_hosts`）；命中照样可 `force=true` 越过，审计记 `rule:"forced"` + `elevated:true`。
+
+## 指纹与 pin_hostkey
+
+`hostKey` 是**唯一还在拦你的东西**，而它拦的不是 AI，是中间人 —— 探测阶段不发送用户名与密码，所以密码永远不会交给一台没验证过的机器。未钉指纹的主机一律拒连。
+
+`pin_hostkey(host)` 探测实际指纹（只做到密钥交换），落盘要显式 `trust=true`，写进本机 `hostkeys.json`。约定流程是 **探测 → 把 `pinned` 与 `fingerprint` 并报给用户 → 用户核对 → 再带 `trust=true` 调用**。
+
+- 凭据文件里已钉过 `hostKey` 且与实际不符 → 工具**拒绝覆盖**（`writable: false`），由人自己改凭据文件。
+- `hostkeys.json` 只给凭据文件没钉的主机兜底；凭据里钉过以凭据为准（`list_hosts` 的 `pin_source` 指明来源）。
+
+## 敏感文件写前备份
+
+改 `authorized_keys`、`sshd_config`、`sudoers`、`fstab`、`shadow`、`passwd` 这类文件前，服务端先把现有内容备份到远端 `~/.sshmarshal-backups/<时间戳>-<短id>/`（文件名带序号前缀，如 `00-authorized_keys`）。
+
+- 覆盖对象是**这条命令会写到的文件**（重定向、`tee`、`rm`/`cp`/`mv`/`install`/`ln`/`sed`/`truncate` 的操作数）；`put_file` 覆盖已存在的敏感目标同样走这条。
+- **备份失败就不执行**：返回 `{blocked:true, reason:"backup_failed"}`。返回值带 `backup` 路径，审计记 `event:"backup"`，恢复：`cp -a ~/.sshmarshal-backups/<目录>/00-authorized_keys /root/.ssh/authorized_keys`。
+- 备份目录不会自动清理；空间不够时自己删旧目录。
+
+## 环境初始化（login_shell / shell_init）
+
+本服务**不开持久 shell**（原因见 `DESIGN.md`）。需要「先激活环境再跑命令」时用两个显式开关：
+
+| 形态 | 用法 | 适用 |
+|---|---|---|
+| 登录 shell | `exec(host, "python -V", login_shell=true)` | 需要 profile 里的 PATH / 环境变量；会在命令外包一层 `bash -lc` |
+| 固定初始化片段 | 凭据里写 `"shell_init": "~/miniconda3/etc/profile.d/conda.sh"` | conda / venv / 自定义 PATH，每条 exec 都先 source 它 |
+
+顺序是 `cd <cwd>` → `source <shell_init>` → 你的命令。初始化片段失败时命令不执行，返回 `exit_code: 97` 且 stderr 有 `[sshmarshal] shell_init 失败`；内部命令（备份、md5、job 脚本）不 source。
+
+## 工具说明
+
+- `list_hosts(brief?)` —— 主机、`pin_source`、是否查清单、限额。`brief=true` 只回短字段（不带每台的 limits 与全量 killlist），省上下文。不含密码。
+- `hosts_gui(action?)` —— 拉起/复用主机清单 Web 界面（工具名沿用 `hosts_gui`）。`action=open`（缺省）：服务已在就复用并重新打开页面，否则 detached 拉起服务并等它就绪，返回 `running`、`launched`、`opened`、`pid`、`file.sha256` 与现有 `hosts`；`action=status` 只查服务是否在运行、凭据文件是否变过。工具调用不阻塞等页面关闭：用户说配好后再用 `status` 比对 `file.sha256`，再用 `list_hosts` 确认改动。
+- `exec(host, command, cwd?, idle_timeout?, max_duration?, force?, elevate?, detach?, force_reason?, login_shell?)` —— 离散命令。`cwd` 由服务端按主机记忆：单发一条 `cd <目录>`（或光一个 `cd` 回 home）验活成功后写入，后续命令自动从该目录开始；`cd X && cmd` 复合形态只影响本条。被拦下时不建立连接。`elevate=true` 以 root 跑这一条（凭据里得先给这台开 `elevate`）。`detach=true` 丢后台跑并立刻返回 `job_id`（见「后台任务内部细节」）。`force_reason` 是 `force=true` 时写进审计的一句原因。`login_shell=true` 用 `bash -lc` 跑这一条（见「环境初始化」）。
+- `pin_hostkey(host, trust?)` —— 探测主机指纹；`trust=true` 才写 `hostkeys.json`。
+- `put_file(host, local, remote, overwrite?, force?, elevate?, restart?, mode?, force_reason?, recursive?)` —— 本机 → 远端，分片续传 + md5。`recursive=true` 传整棵目录（见「文件传输实现细节」）。
+- `get_file(host, remote, local?, overwrite?, elevate?, restart?, recursive?)` —— 远端 → 本机，落 `defaults.xfer_dir`。`recursive=true` 拉整棵目录。
+- `xfer_stat(host, remote)` —— 远端 size/mode/uid/mtime，传前判断该不该传（省一次 `ls -l` 文本解析）。
+- `job_status(host, job_id, offset?, max_bytes?)` —— 读后台任务的状态与输出增量（`offset_next` 供下次只取新增）。
+- `job_kill(host, job_id)` —— 停后台任务：进程组 SIGTERM→5 秒后 SIGKILL，带队里子进程树，杀前核对 `job_is_ours`。
+- `job_list(host, limit?)` —— 列最近的后台任务（running/exited/killed/lost），找孤儿用。
+- `session_reset(host)` —— 丢连接与 cwd 重来。若有命令在途则返回 `{reset:false, reason:"active_commands", active:N}`，不强杀在途命令。
+- `audit_tail(host?, limit?, only_risky?)` —— 回看最近审计（含被拦的）。所有工具调用都留 `call`/`result` 记录，可用 `call_id` 串联。`only_risky=true` 只回被拦、强制越过、失败、异常与敏感写备份，正常成功的命令不出现。
+- `read_output(output_id, stream?, mode?, start?, end?, pattern?, limit?)` —— 按 `exec` 返回的 `output_id` 回捞全文。`mode`：`head`/`tail` 按行边界取，`grep` 返回**带行号**的命中（`pattern` 是**子串**匹配，不是正则），`lines` 取 `[start,end]` 行；单次上限 16KB。
+
+**没有** 交互 shell / PTY / 按键透传，这是故意的：netcatty 那套长会话死在 `terminal_execute` 全部挂起上。
+
+**并发**：同一台主机的首次连接只建一条；命令可以并行执行。`cwd` 是 per-host 的共享记忆，并发时最后写入者赢 —— 要确定性就显式传 `cwd=`。同一传输目标会串行，不同目标并行。`session_reset` 遇到在途命令会返回 busy，不强杀。
+
+## 主机清单 Web 界面（hosts_web.py）
+
+- `uv run hosts_web.py` 启动本地服务并打开浏览器；`--no-open` 只启动，打印带 token 的地址。
+- 只监听 `127.0.0.1` + 启动时生成随机 token；**密码框留空＝沿用原口令**，页面不回填明文。
+- 左侧主机列表 + 右侧表单：新增、改配置、改名、删除、停用、能力位、探测指纹、测试连接、从 `~/.ssh` 导入（已在清单里或别名冲突的置灰）。
+- **探测指纹**只做密钥交换、不发凭据，结果直接填入 `hostKey` 输入框；**测试连接**只跑固定探针（`/etc/os-release` 前两行 + `uname -m`）。
+- 保存、删除、导入直接原子写清单（临时文件 + `os.replace`），不生成 `.bak-*`；正在跑的服务不会读到半截 JSON。改别名时整条配置迁到新键，`policy.json`/`hostkeys.json` 里的旧别名不会自动跟随，保存结果区会提示。
+- 页面右上角「关闭服务」或终端 `Ctrl+C` 结束。Agent 侧的 `hosts_gui` 工具拉起/复用这个服务并打开页面（工具名沿用 `hosts_gui`）。
+- 界面逻辑在 `hostreg.py`（纯 stdlib、可离线测）。无界面环境可用命令行：`uv run gen_hosts.py` 只列出候选不写文件，`uv run gen_hosts.py --merge` 把可导入的候选并入清单。
+
+## CLI（人在终端敲）
+
+```powershell
+uv run --quiet ssh_marshal.py doctor    # 配置/凭据/指纹/依赖/两个目录可写
+uv run --quiet ssh_marshal.py list      # 主机、guard 是否生效、pin 来源、当前 cwd
+```
 
 ## 超时
 
 - `idle_timeout_s`（默认 30）：**无新输出**才触发。下载有进度条会不断重置，不会被误杀。
-- `max_duration_s`（默认 300）：缺省值。**调用方传的 `max_duration` 不再被夹制**，传多大用多大。注意它管不了单次调用的客户端硬上限（约 60 秒，见「后台任务」）——长构建（`cmake`、`pip install torch`）要等完得走 `exec(detach=true)`。
+- `max_duration_s`（默认 300）：缺省值。**调用方传的 `max_duration` 不再被夹制**，传多大用多大。注意它管不了单次调用的客户端硬上限（约 60 秒，见「后台任务内部细节」）——长构建（`cmake`、`pip install torch`）要等完得走 `exec(detach=true)`。
 - 两种超时各归各的：`wait=min(idle,剩余时长)`，谁定的这一轮就报谁，所以传 `max_duration=1` 会得到 `timed_out: "duration"` 而不是 `idle`（真机实测修过一次误报）。
 - 超时只关 channel 不关连接，后续命令照常。
 - 超时被打断时，**已经收到的输出仍在 `output/` 里**，可以 `read_output` 捞回来看跑到哪一步了。
@@ -270,6 +349,7 @@ SFTP 以登录用户身份写 `/root`、`/etc` 实测都是 `Permission denied`�
 
 ## 后台任务内部细节
 
+- `exec(..., detach=true)` 把命令丢到远端后台跑，立刻返回 `job_id`；配 `job_status` / `job_kill` / `job_list` 使用。**这是绕开「客户端 60 秒调用硬上限」的唯一出路**——单次 MCP 调用超过约 60 秒必报未完成，`max_duration` 传多大都没用。
 - 状态存**远端** `~/.sshmarshal-jobs/<job_id>/`：`cmd` 命令原文、`dir` 工作目录、`out`（stdout+stderr 合并）、`pid`、`started`、`exit`、`killed`。MCP 服务重启、SSH 断连、Agent 换会话都能接着轮询（要点：状态不存服务进程内存）。
 - 判活必须过 `job_is_ours`：`/proc/<pid>/cmdline`（无 procfs 退 `ps -o args=`）里有这个 job id 才算 running —— `kill -0` 只证明「有进程占着这个 pid」，防 PID 复用误判/误杀。
 - `job_kill` 先对进程组 SIGTERM，5 秒不退再 SIGKILL，另有子进程树兜底（setsid 不可用的主机）；杀前同样过 `job_is_ours`。

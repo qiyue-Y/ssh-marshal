@@ -1004,7 +1004,7 @@ def execute(alias: str, command: str, cwd: str | None = None, idle_timeout: floa
         return refusal
 
     if detach and elevate:
-        # 口令注入与 setsid 的组合没验过，v1 明确不做：先见 README「后台任务」
+        # 口令注入与 setsid 的组合没验过，v1 明确不做：先见 AGENTS.md「后台任务内部细节」
         return _block(alias, command, "elevate_detach_unsupported", "no_elevate_detach",
                       "v1 不支持 elevate 的后台任务，去掉 elevate 再发（要 root 就先想别的办法）")
     if elevate and not cred.elevate:

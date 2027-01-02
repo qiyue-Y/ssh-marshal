@@ -53,7 +53,7 @@
 
 - 口令解密后常驻服务进程内存；`output/<id>.out.log` 是**原文落盘不脱敏**（构建日志里可能出现 `--password=`、`Authorization:`、带 token 的镜像源 URL），保留 14 天 / ≤200 run / ≤500MB。
 - `hostkeys.json` 取代了 `grants.json` 的位置，同样与凭据同属当前用户（见上面 P1 条目）。
-- 未修的原因：真要硬边界得把这些文件放到另一个 Windows 用户下，或全量转私钥认证。README 已知边界 2、5 已写明。
+- 未修的原因：真要硬边界得把这些文件放到另一个 Windows 用户下，或全量转私钥认证。README「安全边界」已写明。
 - **提醒用户**：本机若跑了文件同步/分享类工具（QuickFilesSharing 等），别让同步范围覆盖 `output/` 与 `audit/`。
 
 ---
