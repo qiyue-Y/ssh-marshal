@@ -58,26 +58,39 @@ uv run hosts_web.py                    # 3. 浏览器界面配置主机（或手
 
 ## 配置说明
 
-1. `copy ssh_marshal_hosts.example.json ssh_marshal_hosts.json`，填真实凭据；或者直接用浏览器界面维护：`uv run hosts_web.py`。**凭据文件对服务端只读**：AI 与运行中的服务都不会写它，写只发生在你运行 Web 界面 / `gen_hosts.py --merge` 时。
-   可用字段：`address` `port` `username` `auth`（`password`/`key`）`password` `key_path` `hostKey` `purpose`，提权三项 `elevate` `elevate_user` `elevate_password`（见「安全边界」），环境初始化 `shell_init`（见 [AGENTS.md](AGENTS.md)），以及能力位 `disabled` `critical` `xfer`。
-   `auth: "key"` 时 `key_path` 可省略，缺省按 `~/.ssh/{id_ed25519,id_rsa,id_ecdsa,id_dsa}` 找；**带 passphrase 的文件私钥不支持**（改为问 ssh-agent，只取第一把 key；Windows 的 ssh-agent 服务默认停用，先 `Set-Service ssh-agent -StartupType Manual` 再 `ssh-add`）。
-2. `copy policy.example.json policy.json`（首次；仓库只带模板，本机 `policy.json` 已在 `.gitignore` 里不入库）。`policy.json` 只剩三样：`defaults`（超时、输出上限与传输预算）、`killlist`（72 条不可逆动作清单）、`guarded_hosts`（非 root 主机里哪些也要查清单）。凭据里每台还能带能力位：
-
-   | 字段 | 作用 |
-   |---|---|
-   | `disabled: true` | 临时停用这台：所有工具在**建立连接前**就拒（`reason: host_disabled`），不用删条目 |
-   | `critical: true` | 这台**永远查 killlist**，等价于把别名写进 `guarded_hosts` |
-   | `xfer: false` | 只执行、**禁止传文件**（`put_file`/`get_file` 直接拒）；`xfer_stat` 只读元数据仍可用 |
+| 配置 | 说明 |
+|---|---|
+| `ssh_marshal_hosts.json` | 从 `ssh_marshal_hosts.example.json` 复制并填真实凭据，或用 `uv run hosts_web.py` 在浏览器里维护。**凭据文件对服务端只读**：AI 与运行中的服务都不会写它，写只发生在 Web 界面 / `gen_hosts.py --merge` 时 |
+| 主机字段 | `address` `port` `username` `auth`（`password`/`key`）`password` `key_path` `hostKey` `purpose`；提权 `elevate` `elevate_user` `elevate_password`（见「安全边界」）；环境初始化 `shell_init`（见 [AGENTS.md](AGENTS.md)）；能力位 `disabled` `critical` `xfer` |
+| 私钥认证 | `auth: "key"` 时 `key_path` 可省略，缺省按 `~/.ssh/{id_ed25519,id_rsa,id_ecdsa,id_dsa}` 找；**带 passphrase 的文件私钥不支持**（改为问 ssh-agent，只取第一把 key；Windows 的 ssh-agent 服务默认停用，先 `Set-Service ssh-agent -StartupType Manual` 再 `ssh-add`） |
+| `policy.json` | 从 `policy.example.json` 复制（本机文件已在 `.gitignore` 里不入库），热加载。只剩三样：`defaults`（超时、输出上限与传输预算）、`killlist`（72 条不可逆动作清单）、`guarded_hosts`（非 root 主机里哪些也要查清单） |
+| `disabled: true` | 临时停用这台：所有工具在**建立连接前**就拒（`reason: host_disabled`），不用删条目 |
+| `critical: true` | 这台**永远查 killlist**，等价于把别名写进 `guarded_hosts` |
+| `xfer: false` | 只执行、**禁止传文件**（`put_file`/`get_file` 直接拒）；`xfer_stat` 只读元数据仍可用 |
 
 ## 安全边界
 
 服务只做三件事：**保持 SSH 连接**、**返回日志**、**注入密码**；没有命令白名单、没有审批流。命令过滤挡不住蓄意绕行的 AI，唯一保留的拦截是一张 72 条**不可逆动作清单**，定位是挡手滑，不是挡蓄意。
 
-- **不可逆动作清单**：只在**受保护主机**上查——`username == "root"`、`critical: true`、被 `policy.json` 的 `guarded_hosts` 点名，或本次带 `elevate=true`。分五类：毁盘、断电、锁死自己、删数据/资源、就地改敏感文件。命中返回 `{blocked: true, reason: "killlisted", rule, hint}`；`force=true` + `force_reason` 一步越过，审计记 `rule:"forced"`。
-- **敏感文件写前备份**：改 `authorized_keys`、`sshd_config`、`sudoers`、`fstab`、`shadow`、`passwd` 前先备份到远端 `~/.sshmarshal-backups/<时间戳>-<短id>/`；备份失败就不执行（`backup_failed`）。`put_file` 覆盖敏感目标同样走这条。
-- **提权**：不开 PTY，`sudo su` / `sudo -i` / `su -` 一律失败；`exec(elevate=true)` 包成 `sudo -S -p '' --user root -- sh -c '<原命令，含 cd 前缀>'`，口令写进 channel stdin，不进 argv、审计、远端 history；提权命令一律查清单。错口令约 2.5s 返回 `exit_code: 1`（喂完口令即关 stdin，代价是提权命令自己读不到标准输入）。凭据里 `elevate: true` 开总开关，`elevate_password` 留空复用登录口令，`elevate_user` 默认 `root`。
-- **主机指纹**：`hostKey` 是**唯一还在拦你的东西**，拦的是中间人而非 AI——探测只做到密钥交换、不发凭据，未钉指纹的主机一律拒连。`pin_hostkey(host, trust=true)` 才写 `hostkeys.json`；约定流程是探测 → 把 `pinned` 与 `fingerprint` 报给用户 → 核对后再带 `trust=true`。凭据里已钉且不符时拒绝覆盖（`writable: false`）。
-- **已知边界**：清单会被包装器/解释器绕过（`nohup`、`bash -c`、`python -c` 等），`force=true` 一步就过，唯一地板是远端账号权限；指纹两步靠约定、不靠强制；密码解密后常驻服务进程内存；`output/` 原文落盘不脱敏。更多见 [ISSUES.md](ISSUES.md)。
+**不可逆动作清单**
+
+只在**受保护主机**上查——`username == "root"`、`critical: true`、被 `policy.json` 的 `guarded_hosts` 点名，或本次带 `elevate=true`。分五类：毁盘、断电、锁死自己、删数据/资源、就地改敏感文件。命中返回 `{blocked: true, reason: "killlisted", rule, hint}`；`force=true` + `force_reason` 一步越过，审计记 `rule:"forced"`。
+
+**敏感文件写前备份**
+
+改 `authorized_keys`、`sshd_config`、`sudoers`、`fstab`、`shadow`、`passwd` 前先备份到远端 `~/.sshmarshal-backups/<时间戳>-<短id>/`；备份失败就不执行（`backup_failed`）。`put_file` 覆盖敏感目标同样走这条。
+
+**提权**
+
+不开 PTY，`sudo su` / `sudo -i` / `su -` 一律失败；`exec(elevate=true)` 包成 `sudo -S -p '' --user root -- sh -c '<原命令，含 cd 前缀>'`，口令写进 channel stdin，不进 argv、审计、远端 history；提权命令一律查清单。错口令约 2.5s 返回 `exit_code: 1`（喂完口令即关 stdin，代价是提权命令自己读不到标准输入）。凭据里 `elevate: true` 开总开关，`elevate_password` 留空复用登录口令，`elevate_user` 默认 `root`。
+
+**主机指纹**
+
+`hostKey` 是**唯一还在拦你的东西**，拦的是中间人而非 AI——探测只做到密钥交换、不发凭据，未钉指纹的主机一律拒连。`pin_hostkey(host, trust=true)` 才写 `hostkeys.json`；约定流程是探测 → 把 `pinned` 与 `fingerprint` 报给用户 → 核对后再带 `trust=true`。凭据里已钉且不符时拒绝覆盖（`writable: false`）。
+
+**已知边界**
+
+清单会被包装器/解释器绕过（`nohup`、`bash -c`、`python -c` 等），`force=true` 一步就过，唯一地板是远端账号权限；指纹两步靠约定、不靠强制；密码解密后常驻服务进程内存；`output/` 原文落盘不脱敏。更多见 [ISSUES.md](ISSUES.md)。
 
 完整清单、判定规则、实现细节见 [AGENTS.md](AGENTS.md)。
 

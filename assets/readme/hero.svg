@@ -48,16 +48,16 @@
     <text x="798" y="266" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" fill="#a3a3a3">→ call_id 3a91 · ok</text>
 
     <g id="host-chips">
-      <rect x="700" y="290" width="128" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
-      <circle cx="718" cy="303" r="3.5" fill="#37b26c"/>
-      <text x="730" y="309" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#a3a3a3">host-a · pinned</text>
+      <rect x="700" y="290" width="140" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
+      <circle cx="711" cy="303" r="3.5" fill="#37b26c"/>
+      <text x="720" y="308" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#a3a3a3">host-a pinned</text>
 
-      <rect x="840" y="290" width="112" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
-      <circle cx="858" cy="303" r="3.5" fill="#5a5a5a"/>
-      <text x="870" y="309" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#6f6f6f">host-b · 停用</text>
+      <rect x="848" y="290" width="112" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
+      <circle cx="859" cy="303" r="3.5" fill="#5a5a5a"/>
+      <text x="868" y="308" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#6f6f6f">host-b 停用</text>
 
-      <rect x="964" y="290" width="144" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
-      <text x="980" y="309" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#a3a3a3">job 7f2 · running</text>
+      <rect x="968" y="290" width="140" height="26" rx="13" fill="#161616" stroke="#2e2e2e"/>
+      <text x="978" y="308" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#a3a3a3">job 7f2 running</text>
     </g>
   </g>
 </svg>
